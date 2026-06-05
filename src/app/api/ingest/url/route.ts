@@ -1,13 +1,9 @@
 import { NextResponse } from "next/server";
-import { randomUUID } from "node:crypto";
-import { putObject } from "@/lib/r2";
-import { readMp3Meta } from "@/lib/metadata";
-import { insertSong } from "@/lib/db";
-import type { Song } from "@/lib/types";
+import { processMp3Buffer } from "@/lib/ingest";
 
 export const runtime = "nodejs";
 
-const MAX_BYTES = 100 * 1024 * 1024; // 100MB cap
+const MAX_BYTES = 100 * 1024 * 1024;
 
 export async function POST(req: Request) {
   let url: string;
@@ -31,45 +27,28 @@ export async function POST(req: Request) {
   if (!res.ok) {
     return new NextResponse(`upstream ${res.status}`, { status: 502 });
   }
-
   const cl = Number(res.headers.get("content-length") ?? 0);
   if (cl && cl > MAX_BYTES) {
     return new NextResponse("file too large", { status: 413 });
   }
-
   const buf = Buffer.from(await res.arrayBuffer());
   if (buf.byteLength > MAX_BYTES) {
     return new NextResponse("file too large", { status: 413 });
-  }
-
-  const meta = await readMp3Meta(buf);
-  const id = randomUUID();
-  const storage_key = `songs/${id}.mp3`;
-
-  await putObject(storage_key, buf, "audio/mpeg");
-
-  let cover_url: string | null = null;
-  if (meta.cover) {
-    await putObject(`covers/${id}`, meta.cover.data, meta.cover.mime);
-    cover_url = `/api/cover/${id}`;
   }
 
   const fallbackTitle = decodeURIComponent(
     url.split("/").pop()?.replace(/\.mp3$/i, "") ?? "untitled"
   );
 
-  const song: Song = {
-    id,
-    title: meta.title || fallbackTitle,
-    artist: meta.artist,
-    album: meta.album,
-    duration: meta.duration,
-    cover_url,
-    storage_key,
-    source: "url",
-    source_url: url,
-    added_at: Date.now(),
-  };
-  insertSong(song);
-  return NextResponse.json(song);
+  try {
+    const song = await processMp3Buffer({
+      buf,
+      source: "url",
+      source_url: url,
+      fallbackTitle,
+    });
+    return NextResponse.json(song);
+  } catch (e) {
+    return new NextResponse((e as Error).message, { status: 500 });
+  }
 }

@@ -3,7 +3,25 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
-type Mode = "url" | "youtube";
+type Mode = "url" | "youtube" | "album";
+
+const ENDPOINTS: Record<Mode, string> = {
+  url: "/api/ingest/url",
+  youtube: "/api/ingest/youtube",
+  album: "/api/ingest/youtube-album",
+};
+
+const PLACEHOLDERS: Record<Mode, string> = {
+  url: "https://example.com/track.mp3",
+  youtube: "https://youtube.com/watch?v=...",
+  album: "https://youtube.com/playlist?list=...",
+};
+
+const HINTS: Record<Mode, string> = {
+  url: "direct .mp3 link",
+  youtube: "single youtube video",
+  album: "youtube playlist — splits into songs, tags album",
+};
 
 export function AddTrackModal({ onClose }: { onClose: () => void }) {
   const [mode, setMode] = useState<Mode>("url");
@@ -26,8 +44,7 @@ export function AddTrackModal({ onClose }: { onClose: () => void }) {
     setBusy(true);
     setErr(null);
     try {
-      const endpoint = mode === "url" ? "/api/ingest/url" : "/api/ingest/youtube";
-      const res = await fetch(endpoint, {
+      const res = await fetch(ENDPOINTS[mode], {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ url: value.trim() }),
@@ -60,7 +77,7 @@ export function AddTrackModal({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="mt-4 flex gap-1 text-xs">
-          {(["url", "youtube"] as Mode[]).map((m) => (
+          {(["url", "youtube", "album"] as Mode[]).map((m) => (
             <button
               type="button"
               key={m}
@@ -76,16 +93,14 @@ export function AddTrackModal({ onClose }: { onClose: () => void }) {
           ))}
         </div>
 
+        <div className="mt-2 text-[10px] text-fg-dim">{HINTS[mode]}</div>
+
         <input
           autoFocus
           value={value}
           onChange={(e) => setValue(e.target.value)}
-          placeholder={
-            mode === "url"
-              ? "https://example.com/track.mp3"
-              : "https://youtube.com/watch?v=..."
-          }
-          className="mt-4 w-full bg-surface border border-border px-3 py-2 text-sm text-fg outline-none focus:border-accent"
+          placeholder={PLACEHOLDERS[mode]}
+          className="mt-3 w-full bg-surface border border-border px-3 py-2 text-sm text-fg outline-none focus:border-accent"
         />
 
         {err && <div className="mt-3 text-xs text-accent">{err}</div>}
@@ -103,7 +118,7 @@ export function AddTrackModal({ onClose }: { onClose: () => void }) {
             disabled={busy || !value.trim()}
             className="px-3 py-1 border border-accent text-accent disabled:opacity-40"
           >
-            {busy ? "ingesting…" : "ingest"}
+            {busy ? (mode === "album" ? "ingesting album…" : "ingesting…") : "ingest"}
           </button>
         </div>
       </form>

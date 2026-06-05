@@ -69,6 +69,10 @@ export function getSong(id: string): Song | null {
   );
 }
 
+export function deleteSong(id: string) {
+  getDb().prepare(`DELETE FROM songs WHERE id = ?`).run(id);
+}
+
 export function listAlbums(): Album[] {
   return getDb()
     .prepare(

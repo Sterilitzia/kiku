@@ -1,6 +1,7 @@
 "use client";
 
 import { usePlayer } from "@/lib/player-context";
+import { Waveform } from "./Waveform";
 
 function fmt(t: number) {
   if (!isFinite(t)) return "0:00";
@@ -98,6 +99,8 @@ export function RightPlayer() {
           {Math.round(volume * 100)}
         </span>
       </div>
+
+      <Waveform />
 
       <div className="mt-auto pt-6 border-t border-border text-[10px] text-fg-dim">
         <div>listen.</div>

@@ -38,11 +38,8 @@ export function LeftSidebar({ onAddTrack }: { onAddTrack: () => void }) {
   return (
     <aside className="flex flex-col h-full overflow-y-auto">
       <div className="px-5 py-5 flex items-baseline gap-2 shrink-0">
-        <span className="text-fg text-lg font-extrabold tracking-tight">
-          kiku
-        </span>
-        <span className="text-accent">●</span>
-        <span className="text-fg-dim text-[10px] ml-auto">v0.1</span>
+        <span className="text-fg text-lg font-mono font-bold">kiku</span>
+        <span className="text-fg-dim text-[10px] ml-auto font-mono">v0.1</span>
       </div>
 
       <Section sectionKey="library" label="library">

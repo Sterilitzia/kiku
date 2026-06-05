@@ -11,11 +11,9 @@ export function PageHeader({
         library
       </div>
       <div className="mt-2 flex items-baseline gap-4">
-        <h1 className="text-3xl font-extrabold tracking-tight text-fg">
-          {title}
-        </h1>
+        <h1 className="text-3xl font-mono font-bold text-fg">{title}</h1>
         {subtitle && (
-          <span className="text-fg-muted text-xs">{subtitle}</span>
+          <span className="text-fg-muted text-xs font-mono">{subtitle}</span>
         )}
       </div>
     </header>

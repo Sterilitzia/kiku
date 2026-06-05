@@ -1,13 +1,9 @@
 import { NextResponse } from "next/server";
-import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { putObject } from "@/lib/r2";
-import { readMp3Meta } from "@/lib/metadata";
-import { insertSong } from "@/lib/db";
-import type { Song } from "@/lib/types";
+import { processMp3Buffer } from "@/lib/ingest";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -29,8 +25,10 @@ function runYtDlp(url: string, outDir: string): Promise<string> {
       "after_move:filepath",
       "-o",
       path.join(outDir, "dl.%(ext)s"),
-      url,
     ];
+    const browser = process.env.YT_COOKIES_FROM_BROWSER?.trim();
+    if (browser) args.push("--cookies-from-browser", browser);
+    args.push(url);
     const p = spawn("yt-dlp", args, { stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     let err = "";
@@ -64,31 +62,11 @@ export async function POST(req: Request) {
   try {
     const filepath = await runYtDlp(url, tmp);
     const buf = await readFile(filepath);
-    const meta = await readMp3Meta(buf);
-
-    const id = randomUUID();
-    const storage_key = `songs/${id}.mp3`;
-    await putObject(storage_key, buf, "audio/mpeg");
-
-    let cover_url: string | null = null;
-    if (meta.cover) {
-      await putObject(`covers/${id}`, meta.cover.data, meta.cover.mime);
-      cover_url = `/api/cover/${id}`;
-    }
-
-    const song: Song = {
-      id,
-      title: meta.title || "untitled",
-      artist: meta.artist,
-      album: meta.album,
-      duration: meta.duration,
-      cover_url,
-      storage_key,
+    const song = await processMp3Buffer({
+      buf,
       source: "youtube",
       source_url: url,
-      added_at: Date.now(),
-    };
-    insertSong(song);
+    });
     return NextResponse.json(song);
   } catch (e) {
     return new NextResponse((e as Error).message, { status: 500 });
