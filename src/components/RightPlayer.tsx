@@ -11,8 +11,23 @@ function fmt(t: number) {
 }
 
 export function RightPlayer() {
-  const { current, isPlaying, currentTime, duration, volume, toggle, next, prev, seek, setVol } =
-    usePlayer();
+  const {
+    current,
+    isPlaying,
+    currentTime,
+    duration,
+    volume,
+    loopMode,
+    shuffle,
+    toggle,
+    next,
+    prev,
+    seek,
+    setVol,
+    cycleLoop,
+    toggleShuffle,
+  } = usePlayer();
+
 
   return (
     <aside className="flex flex-col h-full p-6">
@@ -57,7 +72,17 @@ export function RightPlayer() {
         </div>
       </div>
 
-      <div className="mt-6 flex items-center justify-center gap-6">
+      <div className="mt-6 flex items-center justify-center gap-5">
+        <button
+          onClick={toggleShuffle}
+          className={`transition-colors ${
+            shuffle ? "text-accent" : "text-fg-muted hover:text-fg"
+          }`}
+          aria-label="toggle shuffle"
+          aria-pressed={shuffle}
+        >
+          <ShuffleIcon className="w-4 h-4" />
+        </button>
         <button
           onClick={prev}
           className="text-fg-muted hover:text-fg disabled:opacity-30"
@@ -81,6 +106,20 @@ export function RightPlayer() {
           aria-label="next"
         >
           ⏭
+        </button>
+        <button
+          onClick={cycleLoop}
+          className={`transition-colors inline-flex items-start ${
+            loopMode !== "off" ? "text-accent" : "text-fg-muted hover:text-fg"
+          }`}
+          aria-label={`cycle loop, currently ${loopMode}`}
+        >
+          <LoopIcon className="w-4 h-4" />
+          {loopMode === "one" && (
+            <span className="text-[9px] leading-none ml-px -mt-0.5 font-bold">
+              1
+            </span>
+          )}
         </button>
       </div>
 
@@ -106,5 +145,46 @@ export function RightPlayer() {
         <div>listen.</div>
       </div>
     </aside>
+  );
+}
+
+function ShuffleIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polyline points="16 3 21 3 21 8" />
+      <line x1="4" y1="20" x2="21" y2="3" />
+      <polyline points="21 16 21 21 16 21" />
+      <line x1="15" y1="15" x2="21" y2="21" />
+      <line x1="4" y1="4" x2="9" y2="9" />
+    </svg>
+  );
+}
+
+function LoopIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polyline points="17 1 21 5 17 9" />
+      <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+      <polyline points="7 23 3 19 7 15" />
+      <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+    </svg>
   );
 }
