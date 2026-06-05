@@ -1,0 +1,157 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useTheme, type Theme } from "@/lib/theme-context";
+
+const nav = [
+  { href: "/", label: "songs" },
+  { href: "/albums", label: "albums" },
+  { href: "/playlists", label: "playlists" },
+];
+
+function useCollapsed(key: string, defaultOpen = true) {
+  const [open, setOpen] = useState(defaultOpen);
+  useEffect(() => {
+    try {
+      const v = localStorage.getItem(`kiku-section-${key}`);
+      if (v != null) setOpen(v === "1");
+    } catch {}
+  }, [key]);
+  const toggle = useCallback(() => {
+    setOpen((o) => {
+      const next = !o;
+      try {
+        localStorage.setItem(`kiku-section-${key}`, next ? "1" : "0");
+      } catch {}
+      return next;
+    });
+  }, [key]);
+  return [open, toggle] as const;
+}
+
+export function LeftSidebar({ onAddTrack }: { onAddTrack: () => void }) {
+  const pathname = usePathname();
+  const { theme, setTheme } = useTheme();
+
+  return (
+    <aside className="flex flex-col h-full overflow-y-auto">
+      <div className="px-5 py-5 flex items-baseline gap-2 shrink-0">
+        <span className="text-fg text-lg font-extrabold tracking-tight">
+          kiku
+        </span>
+        <span className="text-accent">●</span>
+        <span className="text-fg-dim text-[10px] ml-auto">v0.1</span>
+      </div>
+
+      <Section sectionKey="library" label="library">
+        <ul className="space-y-px">
+          {nav.map((n) => {
+            const active =
+              n.href === "/"
+                ? pathname === "/"
+                : pathname.startsWith(n.href);
+            return (
+              <li key={n.href}>
+                <Link
+                  href={n.href}
+                  className={`flex items-center gap-3 pl-6 pr-2 py-1.5 text-sm transition-colors ${
+                    active
+                      ? "text-fg bg-surface"
+                      : "text-fg-muted hover:text-fg"
+                  }`}
+                >
+                  <span
+                    className={`w-1 h-1 ${
+                      active ? "bg-accent" : "bg-border"
+                    }`}
+                  />
+                  {n.label}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </Section>
+
+      <Section sectionKey="folders" label="folders">
+        <div className="text-xs text-fg-dim pl-6 pr-2 py-1.5">
+          (coming soon)
+        </div>
+      </Section>
+
+      <Section sectionKey="settings" label="settings">
+        <div className="pl-6 pr-3 py-1.5">
+          <div className="text-[10px] text-fg-dim mb-1.5">theme</div>
+          <div className="flex gap-1">
+            {(["light", "dark"] as Theme[]).map((t) => {
+              const active = theme === t;
+              return (
+                <button
+                  key={t}
+                  onClick={() => setTheme(t)}
+                  className={`flex-1 px-2 py-1 text-xs border transition-colors ${
+                    active
+                      ? "border-accent text-accent"
+                      : "border-border text-fg-muted hover:text-fg"
+                  }`}
+                >
+                  {t}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </Section>
+
+      <div className="mt-auto p-3 border-t border-border shrink-0">
+        <button
+          onClick={onAddTrack}
+          className="w-full text-left px-2 py-2 text-sm text-fg-muted hover:text-fg hover:bg-surface transition-colors flex items-center gap-2"
+        >
+          <span className="text-accent">+</span> add track
+        </button>
+      </div>
+    </aside>
+  );
+}
+
+function Section({
+  sectionKey,
+  label,
+  children,
+}: {
+  sectionKey: string;
+  label: string;
+  children: React.ReactNode;
+}) {
+  const [open, toggle] = useCollapsed(sectionKey, true);
+  return (
+    <div className="px-3 mt-5 shrink-0">
+      <button
+        onClick={toggle}
+        className="w-full flex items-center gap-2 px-2 py-1 group"
+        aria-expanded={open}
+      >
+        <span
+          className={`text-fg-dim text-[8px] leading-none transition-transform duration-150 ${
+            open ? "rotate-90" : ""
+          }`}
+        >
+          ▶
+        </span>
+        <span className="text-[10px] uppercase tracking-[0.2em] text-fg-dim group-hover:text-fg-muted">
+          {label}
+        </span>
+      </button>
+      <div
+        className={`mt-1 overflow-hidden transition-all duration-150 ${
+          open ? "opacity-100" : "max-h-0 opacity-0 pointer-events-none"
+        }`}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}

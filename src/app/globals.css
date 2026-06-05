@@ -1,26 +1,81 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+@theme {
+  /* dark is the default palette; .light overrides below */
+  --color-base: #242222;
+  --color-surface: #2e2b2b;
+  --color-surface-2: #383434;
+  --color-border: #423d3d;
+  --color-fg: #e8e6e1;
+  --color-fg-muted: #a09a99;
+  --color-fg-dim: #6a6464;
+  --color-accent: #ff5a1f;
+
+  --font-mono: var(--font-jb-mono), ui-monospace, SFMono-Regular, Menlo,
+    Monaco, "Courier New", monospace;
+  --font-display: var(--font-jb-mono), ui-monospace, monospace;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+html.light {
+  --color-base: #f5f5f5;
+  --color-surface: #ebebeb;
+  --color-surface-2: #e0e0e0;
+  --color-border: #d4d4d4;
+  --color-fg: #1a1a1a;
+  --color-fg-muted: #6a6a6a;
+  --color-fg-dim: #a0a0a0;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
+html,
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-base);
+  color: var(--color-fg);
+  font-family: var(--font-mono);
+  font-feature-settings: "ss01", "ss02", "calt", "liga";
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+}
+
+::selection {
+  background: var(--color-accent);
+  color: var(--color-base);
+}
+
+/* hairline inputs */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  height: 2px;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  background: var(--color-border);
+  height: 2px;
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  background: var(--color-fg);
+  border-radius: 9999px;
+  margin-top: -4px;
+}
+input[type="range"]:hover::-webkit-slider-thumb {
+  background: var(--color-accent);
+}
+
+/* scrollbars */
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--color-border);
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--color-fg-muted);
 }
