@@ -37,8 +37,11 @@ export function LeftSidebar({ onAddTrack }: { onAddTrack: () => void }) {
 
   return (
     <aside className="flex flex-col h-full overflow-y-auto">
-      <div className="px-5 py-5 flex items-baseline gap-2 shrink-0">
-        <span className="text-fg text-lg font-mono font-bold">kiku</span>
+      <div className="px-5 py-5 flex items-center gap-2 shrink-0">
+        <EarIcon className="w-5 h-5 text-fg shrink-0" />
+        <span className="text-fg text-lg font-mono font-bold leading-none">
+          kiku
+        </span>
         <span className="text-fg-dim text-[10px] ml-auto font-mono">v0.1</span>
       </div>
 
@@ -150,5 +153,23 @@ function Section({
         {children}
       </div>
     </div>
+  );
+}
+
+function EarIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M6 8.5a6 6 0 1 1 12 0c0 6-3 5-3 8.5a3.5 3.5 0 0 1-7 0" />
+      <path d="M9 12a3 3 0 1 1 6 0c0 1.5-1.5 2-2 3" />
+    </svg>
   );
 }

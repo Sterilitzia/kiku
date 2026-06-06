@@ -22,7 +22,13 @@ export async function processMp3Buffer(opts: ProcessOpts): Promise<Song> {
   let album = opts.overrideAlbum ?? meta.album;
   let cover: ParsedMeta["cover"] = meta.cover;
 
-  if (!album || !artist || !cover) {
+  // Skip the external lookup when we already know the album (album-ingest
+  // path) — yt-dlp's --add-metadata + --embed-thumbnail almost always gives
+  // us artist + cover for YouTube, so the lookup just costs latency without
+  // changing the result.
+  const needsLookup =
+    !opts.overrideAlbum && (!album || !artist || !cover);
+  if (needsLookup) {
     const hit = await lookupSong(title, artist);
     if (hit) {
       album = album || hit.album;

@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import { usePlayer } from "@/lib/player-context";
 
 const CHARS = "▁▂▃▄▅▆▇█";
-const N = 32;
+const N = 24;
 const REST = "▁".repeat(N);
 
 export function Waveform() {
@@ -32,11 +32,9 @@ export function Waveform() {
       const analyser = analyserRef.current;
       let s = "";
       if (analyser) {
-        // Real audio analysis path
         const data = new Uint8Array(analyser.frequencyBinCount);
         analyser.getByteFrequencyData(data);
         for (let i = 0; i < N; i++) {
-          // Skip DC bin; use bins[1..N] for the most musical range.
           const v = (data[i + 1] ?? 0) / 255;
           const idx = Math.max(
             0,
@@ -45,7 +43,6 @@ export function Waveform() {
           s += CHARS[idx];
         }
       } else {
-        // Synthetic fallback (no analyser available, e.g. CORS not set)
         const t = (performance.now() - startedAt.current) / 1000;
         for (let i = 0; i < N; i++) {
           const phase = i * 0.42;
@@ -69,14 +66,14 @@ export function Waveform() {
   }, [isPlaying, current, analyserRef]);
 
   return (
-    <div className="mt-10 select-none">
+    <div className="mt-10 select-none overflow-hidden">
       <div className="text-[10px] text-fg-dim mb-1.5">
         {current ? (isPlaying ? "playing" : "paused") : "idle"}
       </div>
       <span
         ref={ref}
-        className={`font-mono leading-none block transition-colors tracking-[0.25em] ${
-          isPlaying && current ? "text-accent" : "text-fg-dim"
+        className={`font-mono text-[11px] leading-none block whitespace-nowrap tracking-[0.18em] transition-colors ${
+          isPlaying && current ? "text-accent" : "text-fg-muted"
         }`}
       >
         {REST}

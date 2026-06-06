@@ -73,6 +73,42 @@ export function deleteSong(id: string) {
   getDb().prepare(`DELETE FROM songs WHERE id = ?`).run(id);
 }
 
+export function updateSong(
+  id: string,
+  fields: { title?: string; artist?: string | null; album?: string | null }
+) {
+  const sets: string[] = [];
+  const params: Record<string, unknown> = { id };
+  if (fields.title !== undefined) {
+    sets.push("title = @title");
+    params.title = fields.title;
+  }
+  if (fields.artist !== undefined) {
+    sets.push("artist = @artist");
+    params.artist = fields.artist;
+  }
+  if (fields.album !== undefined) {
+    sets.push("album = @album");
+    params.album = fields.album;
+  }
+  if (sets.length === 0) return;
+  getDb()
+    .prepare(`UPDATE songs SET ${sets.join(", ")} WHERE id = @id`)
+    .run(params);
+}
+
+export function renameAlbum(from: string, to: string) {
+  getDb()
+    .prepare(`UPDATE songs SET album = @to WHERE album = @from`)
+    .run({ from, to });
+}
+
+export function renameArtist(from: string, to: string) {
+  getDb()
+    .prepare(`UPDATE songs SET artist = @to WHERE artist = @from`)
+    .run({ from, to });
+}
+
 export function listAlbums(): Album[] {
   return getDb()
     .prepare(

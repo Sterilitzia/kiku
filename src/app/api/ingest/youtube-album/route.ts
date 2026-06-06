@@ -8,30 +8,12 @@ import { processMp3Buffer } from "@/lib/ingest";
 export const runtime = "nodejs";
 export const maxDuration = 600;
 
-type AlbumRun = { playlistTitle: string; files: string[] };
+// Number of yt-dlp processes to run in parallel. 3 is a safe ceiling — higher
+// and YouTube starts throttling / showing bot challenges.
+const DOWNLOAD_CONCURRENCY = 3;
 
-function runYtDlpAlbum(url: string, outDir: string): Promise<AlbumRun> {
+function execYtDlp(args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    const args = [
-      "--quiet",
-      "--no-warnings",
-      "--yes-playlist",
-      "-x",
-      "--audio-format",
-      "mp3",
-      "--audio-quality",
-      "0",
-      "--embed-thumbnail",
-      "--add-metadata",
-      "--print",
-      "after_move:%(playlist_title)s\t%(playlist_index)s\t%(filepath)s",
-      "-o",
-      path.join(outDir, "%(playlist_index)03d_%(id)s.%(ext)s"),
-    ];
-    const browser = process.env.YT_COOKIES_FROM_BROWSER?.trim();
-    if (browser) args.push("--cookies-from-browser", browser);
-    args.push(url);
-
     const p = spawn("yt-dlp", args, { stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     let err = "";
@@ -39,21 +21,101 @@ function runYtDlpAlbum(url: string, outDir: string): Promise<AlbumRun> {
     p.stderr.on("data", (d) => (err += d.toString()));
     p.on("error", reject);
     p.on("close", (code) => {
-      if (code !== 0) {
-        return reject(new Error(err.trim() || `yt-dlp exited ${code}`));
-      }
-      const lines = out.trim().split("\n").filter(Boolean);
-      const files: { idx: number; path: string }[] = [];
-      let playlistTitle = "Untitled Album";
-      for (const line of lines) {
-        const [pt, idxStr, fp] = line.split("\t");
-        if (pt && pt !== "NA") playlistTitle = pt;
-        if (fp) files.push({ idx: parseInt(idxStr || "0", 10) || 0, path: fp.trim() });
-      }
-      files.sort((a, b) => a.idx - b.idx);
-      resolve({ playlistTitle, files: files.map((f) => f.path) });
+      if (code === 0) resolve(out);
+      else reject(new Error(err.trim() || `yt-dlp exited ${code}`));
     });
   });
+}
+
+function withCookies(args: string[]): string[] {
+  const browser = process.env.YT_COOKIES_FROM_BROWSER?.trim();
+  if (!browser) return args;
+  // Insert before the trailing URL argument
+  return [...args.slice(0, -1), "--cookies-from-browser", browser, args[args.length - 1]];
+}
+
+type FlatEntry = { id?: string; url?: string; title?: string };
+
+async function probePlaylist(
+  url: string
+): Promise<{ title: string; videoUrls: string[] }> {
+  const args = withCookies([
+    "-J",
+    "--flat-playlist",
+    "--quiet",
+    "--no-warnings",
+    url,
+  ]);
+  const json = await execYtDlp(args);
+  const data = JSON.parse(json) as {
+    title?: string;
+    entries?: FlatEntry[];
+  };
+  if (!data.entries || data.entries.length === 0) {
+    throw new Error("URL doesn't appear to contain a playlist");
+  }
+  const videoUrls = data.entries
+    .map(
+      (e) =>
+        e.url ||
+        (e.id ? `https://www.youtube.com/watch?v=${e.id}` : null)
+    )
+    .filter((u): u is string => !!u);
+  return {
+    title: data.title?.trim() || "Untitled Album",
+    videoUrls,
+  };
+}
+
+async function downloadOne(
+  videoUrl: string,
+  outDir: string,
+  idx: number
+): Promise<string> {
+  const out = path.join(
+    outDir,
+    `${String(idx).padStart(3, "0")}_%(id)s.%(ext)s`
+  );
+  const args = withCookies([
+    "--quiet",
+    "--no-warnings",
+    "--no-playlist",
+    "-x",
+    "--audio-format",
+    "mp3",
+    "--audio-quality",
+    "0",
+    "--embed-thumbnail",
+    "--add-metadata",
+    "--print",
+    "after_move:filepath",
+    "-o",
+    out,
+    videoUrl,
+  ]);
+  const stdout = await execYtDlp(args);
+  const filepath = stdout.trim().split("\n").pop()?.trim();
+  if (!filepath) throw new Error(`no filepath for ${videoUrl}`);
+  return filepath;
+}
+
+async function mapConcurrent<T, U>(
+  items: T[],
+  concurrency: number,
+  fn: (item: T, index: number) => Promise<U>
+): Promise<U[]> {
+  const results: U[] = new Array(items.length);
+  let cursor = 0;
+  async function worker() {
+    while (cursor < items.length) {
+      const i = cursor++;
+      results[i] = await fn(items[i], i);
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, items.length) }, worker)
+  );
+  return results;
 }
 
 export async function POST(req: Request) {
@@ -69,21 +131,29 @@ export async function POST(req: Request) {
 
   const tmp = await mkdtemp(path.join(os.tmpdir(), "kiku-ytalbum-"));
   try {
-    const { playlistTitle, files } = await runYtDlpAlbum(url, tmp);
-    if (files.length === 0) {
-      return new NextResponse("no tracks found at that URL", { status: 400 });
-    }
-    const songs = [];
-    for (const fp of files) {
-      const buf = await readFile(fp);
-      const song = await processMp3Buffer({
-        buf,
-        source: "youtube",
-        source_url: url,
-        overrideAlbum: playlistTitle,
-      });
-      songs.push(song);
-    }
+    const { title: playlistTitle, videoUrls } = await probePlaylist(url);
+
+    // Parallel download (yt-dlp ×N)
+    const files = await mapConcurrent(
+      videoUrls,
+      DOWNLOAD_CONCURRENCY,
+      (vu, i) => downloadOne(vu, tmp, i + 1)
+    );
+
+    // Parallel post-processing (read MP3 → R2 upload → DB insert).
+    // overrideAlbum skips the external lookup (see ingest.ts).
+    const songs = await Promise.all(
+      files.map(async (fp) => {
+        const buf = await readFile(fp);
+        return processMp3Buffer({
+          buf,
+          source: "youtube",
+          source_url: url,
+          overrideAlbum: playlistTitle,
+        });
+      })
+    );
+
     return NextResponse.json({ album: playlistTitle, songs });
   } catch (e) {
     return new NextResponse((e as Error).message, { status: 500 });
