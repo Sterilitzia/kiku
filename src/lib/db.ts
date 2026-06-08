@@ -2,6 +2,7 @@ import "server-only";
 import Database from "better-sqlite3";
 import path from "node:path";
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
 import type { Song, Album, Playlist } from "./types";
 
 const DATA_DIR = path.join(process.cwd(), ".data");
@@ -43,7 +44,25 @@ function getDb() {
     );
     CREATE INDEX IF NOT EXISTS idx_songs_added ON songs(added_at DESC);
     CREATE INDEX IF NOT EXISTS idx_songs_album ON songs(album);
+    CREATE TABLE IF NOT EXISTS lyrics (
+      song_id TEXT PRIMARY KEY,
+      synced TEXT,
+      plain TEXT,
+      fetched_at INTEGER NOT NULL,
+      FOREIGN KEY (song_id) REFERENCES songs(id) ON DELETE CASCADE
+    );
   `);
+  // Lightweight migration: add columns the original playlists schema lacked.
+  const cols = _db
+    .prepare(`PRAGMA table_info(playlists)`)
+    .all() as Array<{ name: string }>;
+  const colNames = new Set(cols.map((c) => c.name));
+  if (!colNames.has("description")) {
+    _db.exec(`ALTER TABLE playlists ADD COLUMN description TEXT`);
+  }
+  if (!colNames.has("cover_key")) {
+    _db.exec(`ALTER TABLE playlists ADD COLUMN cover_key TEXT`);
+  }
   return _db;
 }
 
@@ -95,9 +114,16 @@ export function updateSong(
   getDb()
     .prepare(`UPDATE songs SET ${sets.join(", ")} WHERE id = @id`)
     .run(params);
+  // Lyrics cache was keyed off the now-stale name; force a fresh lookup.
+  getDb().prepare(`DELETE FROM lyrics WHERE song_id = ?`).run(id);
 }
 
 export function renameAlbum(from: string, to: string) {
+  getDb()
+    .prepare(
+      `DELETE FROM lyrics WHERE song_id IN (SELECT id FROM songs WHERE album = ?)`
+    )
+    .run(from);
   getDb()
     .prepare(`UPDATE songs SET album = @to WHERE album = @from`)
     .run({ from, to });
@@ -105,8 +131,41 @@ export function renameAlbum(from: string, to: string) {
 
 export function renameArtist(from: string, to: string) {
   getDb()
+    .prepare(
+      `DELETE FROM lyrics WHERE song_id IN (SELECT id FROM songs WHERE artist = ?)`
+    )
+    .run(from);
+  getDb()
     .prepare(`UPDATE songs SET artist = @to WHERE artist = @from`)
     .run({ from, to });
+}
+
+export function getLyrics(
+  id: string
+): { synced: string | null; plain: string | null } | null {
+  const row = getDb()
+    .prepare(`SELECT synced, plain FROM lyrics WHERE song_id = ?`)
+    .get(id) as { synced: string | null; plain: string | null } | undefined;
+  return row ?? null;
+}
+
+export function saveLyrics(
+  id: string,
+  synced: string | null,
+  plain: string | null
+) {
+  getDb()
+    .prepare(
+      `INSERT OR REPLACE INTO lyrics (song_id, synced, plain, fetched_at)
+       VALUES (?, ?, ?, ?)`
+    )
+    .run(id, synced, plain, Date.now());
+}
+
+export function getSongsByAlbum(name: string): Song[] {
+  return getDb()
+    .prepare(`SELECT * FROM songs WHERE album = ? ORDER BY added_at ASC`)
+    .all(name) as Song[];
 }
 
 export function listAlbums(): Album[] {
@@ -119,12 +178,113 @@ export function listAlbums(): Album[] {
     .all() as Album[];
 }
 
+const PLAYLIST_SELECT = `
+  SELECT p.id, p.name, p.description, p.cover_key, p.created_at,
+    (SELECT COUNT(*) FROM playlist_songs ps WHERE ps.playlist_id = p.id) AS song_count
+  FROM playlists p
+`;
+
 export function listPlaylists(): Playlist[] {
   return getDb()
-    .prepare(
-      `SELECT p.id, p.name, p.created_at,
-        (SELECT COUNT(*) FROM playlist_songs ps WHERE ps.playlist_id = p.id) AS song_count
-       FROM playlists p ORDER BY p.created_at DESC`
-    )
+    .prepare(`${PLAYLIST_SELECT} ORDER BY p.created_at DESC`)
     .all() as Playlist[];
+}
+
+export function getPlaylist(id: string): Playlist | null {
+  return (
+    (getDb()
+      .prepare(`${PLAYLIST_SELECT} WHERE p.id = ?`)
+      .get(id) as Playlist) ?? null
+  );
+}
+
+export function createPlaylist(
+  name: string,
+  description: string | null = null
+): Playlist {
+  const id = randomUUID();
+  getDb()
+    .prepare(
+      `INSERT INTO playlists (id, name, description, created_at)
+       VALUES (?, ?, ?, ?)`
+    )
+    .run(id, name, description, Date.now());
+  return getPlaylist(id)!;
+}
+
+export function updatePlaylist(
+  id: string,
+  fields: {
+    name?: string;
+    description?: string | null;
+    cover_key?: string | null;
+  }
+) {
+  const sets: string[] = [];
+  const params: Record<string, unknown> = { id };
+  if (fields.name !== undefined) {
+    sets.push("name = @name");
+    params.name = fields.name;
+  }
+  if (fields.description !== undefined) {
+    sets.push("description = @description");
+    params.description = fields.description;
+  }
+  if (fields.cover_key !== undefined) {
+    sets.push("cover_key = @cover_key");
+    params.cover_key = fields.cover_key;
+  }
+  if (sets.length === 0) return;
+  getDb()
+    .prepare(`UPDATE playlists SET ${sets.join(", ")} WHERE id = @id`)
+    .run(params);
+}
+
+export function deletePlaylist(id: string) {
+  getDb().prepare(`DELETE FROM playlists WHERE id = ?`).run(id);
+}
+
+export function getPlaylistSongs(playlistId: string): Song[] {
+  return getDb()
+    .prepare(
+      `SELECT s.* FROM songs s
+       JOIN playlist_songs ps ON ps.song_id = s.id
+       WHERE ps.playlist_id = ?
+       ORDER BY ps.position ASC, ps.song_id ASC`
+    )
+    .all(playlistId) as Song[];
+}
+
+export function addSongsToPlaylist(
+  playlistId: string,
+  songIds: string[]
+): number {
+  if (songIds.length === 0) return 0;
+  const maxRow = getDb()
+    .prepare(
+      `SELECT COALESCE(MAX(position), 0) AS m FROM playlist_songs WHERE playlist_id = ?`
+    )
+    .get(playlistId) as { m: number };
+  let pos = maxRow.m + 1;
+  const stmt = getDb().prepare(
+    `INSERT OR IGNORE INTO playlist_songs (playlist_id, song_id, position)
+     VALUES (?, ?, ?)`
+  );
+  let added = 0;
+  const tx = getDb().transaction(() => {
+    for (const sid of songIds) {
+      const r = stmt.run(playlistId, sid, pos++);
+      if (r.changes > 0) added++;
+    }
+  });
+  tx();
+  return added;
+}
+
+export function removeSongFromPlaylist(playlistId: string, songId: string) {
+  getDb()
+    .prepare(
+      `DELETE FROM playlist_songs WHERE playlist_id = ? AND song_id = ?`
+    )
+    .run(playlistId, songId);
 }

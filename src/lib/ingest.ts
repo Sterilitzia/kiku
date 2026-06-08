@@ -1,31 +1,52 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { putObject } from "./r2";
-import { readMp3Meta, type ParsedMeta } from "./metadata";
+import { readAudioMeta, type ParsedMeta } from "./metadata";
 import { insertSong } from "./db";
 import { lookupSong } from "./itunes";
 import type { Song } from "./types";
 
-type ProcessOpts = {
-  buf: Buffer;
-  source: "url" | "youtube";
-  source_url: string;
-  // When set, forces the album field (e.g. playlist title for album ingest)
-  overrideAlbum?: string;
-  fallbackTitle?: string;
+export type AudioFormat = { ext: string; mime: string };
+
+export const FMT_MP3: AudioFormat = { ext: "mp3", mime: "audio/mpeg" };
+export const FMT_M4A: AudioFormat = { ext: "m4a", mime: "audio/mp4" };
+
+const EXT_TO_FORMAT: Record<string, AudioFormat> = {
+  mp3: FMT_MP3,
+  m4a: FMT_M4A,
+  mp4: FMT_M4A,
+  webm: { ext: "webm", mime: "audio/webm" },
+  opus: { ext: "opus", mime: "audio/opus" },
+  ogg: { ext: "ogg", mime: "audio/ogg" },
 };
 
-export async function processMp3Buffer(opts: ProcessOpts): Promise<Song> {
-  const meta = await readMp3Meta(opts.buf);
+export function formatFromPath(p: string): AudioFormat {
+  const ext = path.extname(p).slice(1).toLowerCase();
+  return EXT_TO_FORMAT[ext] ?? FMT_MP3;
+}
+
+type ProcessOpts = {
+  buf: Buffer;
+  format: AudioFormat;
+  source: "url" | "youtube";
+  source_url: string;
+  overrideAlbum?: string;
+  fallbackTitle?: string;
+  // Pre-fetched cover (e.g. yt-dlp thumbnail) used when the file itself has none.
+  externalCover?: { data: Buffer; mime: string } | null;
+};
+
+export async function processAudioBuffer(opts: ProcessOpts): Promise<Song> {
+  const meta = await readAudioMeta(opts.buf, opts.format.mime);
   const title = meta.title || opts.fallbackTitle || "untitled";
   let artist = meta.artist;
   let album = opts.overrideAlbum ?? meta.album;
-  let cover: ParsedMeta["cover"] = meta.cover;
+  let cover: ParsedMeta["cover"] = meta.cover ?? opts.externalCover ?? null;
 
-  // Skip the external lookup when we already know the album (album-ingest
-  // path) — yt-dlp's --add-metadata + --embed-thumbnail almost always gives
-  // us artist + cover for YouTube, so the lookup just costs latency without
-  // changing the result.
+  // Skip external lookup when album is already known (album-ingest path):
+  // yt-dlp's --add-metadata reliably gives artist, and the playlist title is
+  // the album, so the lookup just costs latency.
   const needsLookup =
     !opts.overrideAlbum && (!album || !artist || !cover);
   if (needsLookup) {
@@ -50,8 +71,8 @@ export async function processMp3Buffer(opts: ProcessOpts): Promise<Song> {
   }
 
   const id = randomUUID();
-  const storage_key = `songs/${id}.mp3`;
-  await putObject(storage_key, opts.buf, "audio/mpeg");
+  const storage_key = `songs/${id}.${opts.format.ext}`;
+  await putObject(storage_key, opts.buf, opts.format.mime);
 
   let cover_url: string | null = null;
   if (cover) {
@@ -73,4 +94,15 @@ export async function processMp3Buffer(opts: ProcessOpts): Promise<Song> {
   };
   insertSong(song);
   return song;
+}
+
+// Back-compat shim — callers still using the old name keep working.
+export async function processMp3Buffer(opts: {
+  buf: Buffer;
+  source: "url" | "youtube";
+  source_url: string;
+  overrideAlbum?: string;
+  fallbackTitle?: string;
+}): Promise<Song> {
+  return processAudioBuffer({ ...opts, format: FMT_MP3 });
 }

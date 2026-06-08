@@ -2,6 +2,7 @@
 
 import { usePlayer } from "@/lib/player-context";
 import { Waveform } from "./Waveform";
+import { Lyrics } from "./Lyrics";
 
 function fmt(t: number) {
   if (!isFinite(t)) return "0:00";
@@ -140,6 +141,8 @@ export function RightPlayer() {
       </div>
 
       <Waveform />
+
+      <Lyrics />
 
       <div className="mt-auto pt-6 border-t border-border text-[10px] text-fg-dim">
         <div>listen.</div>

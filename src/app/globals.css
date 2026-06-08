@@ -7,8 +7,8 @@
   --color-surface-2: #383434;
   --color-border: #423d3d;
   --color-fg: #e8e6e1;
-  --color-fg-muted: #a09a99;
-  --color-fg-dim: #6a6464;
+  --color-fg-muted: #d4cfc8;
+  --color-fg-dim: #948e88;
   --color-accent: #ff5a1f;
 
   --font-mono: var(--font-jb-mono), ui-monospace, SFMono-Regular, Menlo,

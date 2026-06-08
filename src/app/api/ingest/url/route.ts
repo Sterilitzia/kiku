@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { processMp3Buffer } from "@/lib/ingest";
+import { processAudioBuffer, FMT_MP3 } from "@/lib/ingest";
 
 export const runtime = "nodejs";
 
@@ -41,8 +41,9 @@ export async function POST(req: Request) {
   );
 
   try {
-    const song = await processMp3Buffer({
+    const song = await processAudioBuffer({
       buf,
+      format: FMT_MP3,
       source: "url",
       source_url: url,
       fallbackTitle,

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { Album } from "@/lib/types";
 
@@ -56,21 +57,22 @@ function AlbumCard({ album }: { album: Album }) {
     }
   }
 
-  return (
-    <li className="group">
-      <div className="aspect-square bg-surface border border-border grid place-items-center text-fg-dim text-xs group-hover:border-accent transition-colors">
-        {album.cover_url ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={album.cover_url}
-            alt={album.name}
-            className="w-full h-full object-cover"
-          />
-        ) : (
-          "—"
-        )}
-      </div>
-      {editing ? (
+  // Edit mode — replaces the card view; no navigation here.
+  if (editing) {
+    return (
+      <li className="group">
+        <div className="aspect-square bg-surface border border-border grid place-items-center text-fg-dim text-xs overflow-hidden">
+          {album.cover_url ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={album.cover_url}
+              alt={album.name}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            "—"
+          )}
+        </div>
         <input
           autoFocus
           value={name}
@@ -91,19 +93,50 @@ function AlbumCard({ album }: { album: Album }) {
           className="mt-3 w-full bg-surface border border-accent px-2 py-1 text-sm text-fg outline-none"
           aria-label="rename album"
         />
-      ) : (
-        <button
-          onClick={() => setEditing(true)}
-          className="mt-3 text-left block w-full text-sm text-fg truncate hover:text-accent transition-colors"
-          title="click to rename across all songs"
-        >
+        <div className="text-xs text-fg-muted truncate">
+          {album.artist ?? "—"} · {album.song_count}
+        </div>
+        {err && <div className="text-[10px] text-accent mt-1">{err}</div>}
+      </li>
+    );
+  }
+
+  return (
+    <li className="group relative">
+      <Link
+        href={`/albums/${encodeURIComponent(album.name)}`}
+        className="block transition-transform duration-200 ease-out group-hover:-translate-y-1.5 group-hover:scale-[1.03] will-change-transform"
+      >
+        <div className="aspect-square bg-surface border border-border group-hover:border-accent transition-colors overflow-hidden grid place-items-center text-fg-dim text-xs">
+          {album.cover_url ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={album.cover_url}
+              alt={album.name}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            "—"
+          )}
+        </div>
+        <div className="mt-3 text-sm text-fg truncate group-hover:text-accent transition-colors">
           {album.name}
-        </button>
-      )}
-      <div className="text-xs text-fg-muted truncate">
-        {album.artist ?? "—"} · {album.song_count}
-      </div>
-      {err && <div className="text-[10px] text-accent mt-1">{err}</div>}
+        </div>
+        <div className="text-xs text-fg-muted truncate">
+          {album.artist ?? "—"} · {album.song_count}
+        </div>
+      </Link>
+      <button
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setEditing(true);
+        }}
+        className="absolute top-2 right-2 px-2 py-1 text-[10px] uppercase tracking-[0.15em] bg-base/85 backdrop-blur-sm border border-border text-fg-dim hover:text-fg hover:border-accent opacity-0 group-hover:opacity-100 transition-opacity"
+        aria-label={`rename ${album.name}`}
+      >
+        rename
+      </button>
     </li>
   );
 }

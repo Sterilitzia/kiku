@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useTheme, type Theme } from "@/lib/theme-context";
 
 const nav = [
@@ -33,7 +33,44 @@ function useCollapsed(key: string, defaultOpen = true) {
 
 export function LeftSidebar({ onAddTrack }: { onAddTrack: () => void }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { theme, setTheme } = useTheme();
+
+  // Tab / Shift+Tab cycles through library nav routes. Skipped while typing
+  // so form-focus management still works.
+  useEffect(() => {
+    function isTyping() {
+      const el = document.activeElement as HTMLElement | null;
+      if (!el) return false;
+      const tag = el.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return true;
+      return el.isContentEditable;
+    }
+    function currentIdx() {
+      for (let i = 0; i < nav.length; i++) {
+        const n = nav[i];
+        if (n.href === "/") {
+          if (pathname === "/") return i;
+        } else {
+          if (pathname.startsWith(n.href)) return i;
+        }
+      }
+      return -1;
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "Tab") return;
+      if (isTyping()) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return; // leave ⌘⌥⌃-Tab alone
+      e.preventDefault();
+      const cur = currentIdx();
+      const delta = e.shiftKey ? -1 : 1;
+      const start = cur < 0 ? 0 : cur;
+      const next = nav[(start + delta + nav.length) % nav.length];
+      router.push(next.href);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pathname, router]);
 
   return (
     <aside className="flex flex-col h-full overflow-y-auto">

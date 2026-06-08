@@ -21,6 +21,10 @@ export type Album = {
 export type Playlist = {
   id: string;
   name: string;
+  description: string | null;
+  cover_key: string | null;
   created_at: number;
   song_count: number;
 };
+
+export type Draft = { title: string; artist: string; album: string };

@@ -191,6 +191,100 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const toggleShuffle = useCallback(() => setShuffle((s) => !s), []);
 
+  // Global keyboard shortcuts
+  //   space         → play/pause (when not typing)
+  //   ⌘/Ctrl + →    → next
+  //   ⌘/Ctrl + ←    → previous
+  //   Ctrl double-tap → shuffle
+  useEffect(() => {
+    function isTyping() {
+      const el = document.activeElement as HTMLElement | null;
+      if (!el) return false;
+      const tag = el.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return true;
+      return el.isContentEditable;
+    }
+
+    let ctrlDownAt = 0;
+    let otherKeyPressed = false;
+    let lastCtrlTap = 0;
+    const TAP_MAX_HOLD_MS = 350;
+    const DOUBLE_TAP_WINDOW_MS = 400;
+
+    function onKeyDown(e: KeyboardEvent) {
+      if (isTyping()) return;
+
+      // Track other-key-during-ctrl-hold for double-tap detection.
+      if (e.key === "Control") {
+        if (ctrlDownAt === 0) ctrlDownAt = performance.now();
+      } else if (ctrlDownAt > 0 && e.key !== "Shift" && e.key !== "Alt" && e.key !== "Meta") {
+        otherKeyPressed = true;
+      }
+
+      if (e.code === "Space") {
+        e.preventDefault();
+        if (current) toggle();
+        return;
+      }
+
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key === "ArrowRight") {
+        e.preventDefault();
+        next();
+        return;
+      }
+      if (mod && e.key === "ArrowLeft") {
+        e.preventDefault();
+        prev();
+        return;
+      }
+      // Volume — Cmd/Ctrl + (+ or =) and Cmd/Ctrl + (- or _).
+      // 5% steps so it doesn't feel jumpy.
+      if (mod && (e.key === "+" || e.key === "=")) {
+        e.preventDefault();
+        setVolume((v) => Math.min(1, Math.round((v + 0.05) * 100) / 100));
+        return;
+      }
+      if (mod && (e.key === "-" || e.key === "_")) {
+        e.preventDefault();
+        setVolume((v) => Math.max(0, Math.round((v - 0.05) * 100) / 100));
+        return;
+      }
+    }
+
+    function onKeyUp(e: KeyboardEvent) {
+      if (e.key !== "Control") return;
+      if (isTyping()) {
+        ctrlDownAt = 0;
+        otherKeyPressed = false;
+        return;
+      }
+      const heldFor = performance.now() - ctrlDownAt;
+      const wasTap =
+        ctrlDownAt > 0 && !otherKeyPressed && heldFor < TAP_MAX_HOLD_MS;
+      ctrlDownAt = 0;
+      otherKeyPressed = false;
+      if (!wasTap) {
+        lastCtrlTap = 0;
+        return;
+      }
+      const now = performance.now();
+      if (now - lastCtrlTap < DOUBLE_TAP_WINDOW_MS) {
+        toggleShuffle();
+        lastCtrlTap = 0;
+      } else {
+        lastCtrlTap = now;
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [toggle, next, prev, toggleShuffle, current]);
+
   const onAudioError = useCallback(() => {
     const el = audioRef.current;
     if (!el || corsDisabledRef.current) return;

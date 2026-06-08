@@ -9,9 +9,14 @@ export type ParsedMeta = {
   cover: { data: Buffer; mime: string } | null;
 };
 
-export async function readMp3Meta(buf: Buffer): Promise<ParsedMeta> {
+// Works for mp3 (audio/mpeg), m4a/mp4 (audio/mp4), webm, opus, ogg.
+// Pass the matching mime so music-metadata picks the right parser fast.
+export async function readAudioMeta(
+  buf: Buffer,
+  mimeType?: string
+): Promise<ParsedMeta> {
   try {
-    const m = await parseBuffer(buf, { mimeType: "audio/mpeg" });
+    const m = await parseBuffer(buf, mimeType ? { mimeType } : undefined);
     const pic = m.common.picture?.[0];
     return {
       title: m.common.title ?? null,
@@ -32,3 +37,6 @@ export async function readMp3Meta(buf: Buffer): Promise<ParsedMeta> {
     };
   }
 }
+
+// Kept for any callers still importing the old name.
+export const readMp3Meta = readAudioMeta;
