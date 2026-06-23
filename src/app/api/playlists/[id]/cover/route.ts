@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { getPlaylist, updatePlaylist } from "@/lib/db";
-import { putObject, presignGet, deleteObject } from "@/lib/r2";
+import {
+  putObject,
+  deleteObject,
+  getObjectCached,
+  invalidateObjectCache,
+} from "@/lib/r2";
 
 export const runtime = "nodejs";
 
@@ -13,10 +18,26 @@ export async function GET(
   const { id } = await params;
   const playlist = getPlaylist(id);
   if (!playlist || !playlist.cover_key) {
-    return new NextResponse("not found", { status: 404 });
+    return new NextResponse("not found", {
+      status: 404,
+      headers: { "Cache-Control": "no-store" },
+    });
   }
-  const url = await presignGet(playlist.cover_key, 600);
-  return NextResponse.redirect(url, 302);
+  try {
+    const { data, contentType } = await getObjectCached(playlist.cover_key);
+    return new NextResponse(data as unknown as BodyInit, {
+      status: 200,
+      headers: {
+        "Content-Type": contentType,
+        // 10 min cache — long enough for tab nav to be instant, short
+        // enough that a cover re-upload appears within minutes.
+        "Cache-Control": "public, max-age=600",
+        "Content-Length": String(data.byteLength),
+      },
+    });
+  } catch (e) {
+    return new NextResponse((e as Error).message, { status: 502 });
+  }
 }
 
 export async function POST(
@@ -47,7 +68,9 @@ export async function POST(
   const key = `playlists/${id}/cover`;
   await putObject(key, buf, file.type);
   updatePlaylist(id, { cover_key: key });
-  return NextResponse.json({ ok: true });
+  // Drop the server-side bytes; next GET will fetch the new image.
+  invalidateObjectCache(key);
+  return new NextResponse(null, { status: 204 });
 }
 
 export async function DELETE(

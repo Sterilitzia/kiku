@@ -3,7 +3,12 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { processAudioBuffer, formatFromPath } from "@/lib/ingest";
+import {
+  processAudioBuffer,
+  formatFromPath,
+  findThumbnailOnDisk,
+  fetchCoverFromUrl,
+} from "@/lib/ingest";
 
 export const runtime = "nodejs";
 export const maxDuration = 600;
@@ -70,7 +75,11 @@ async function probePlaylist(
   };
 }
 
-type Downloaded = { filepath: string; thumbnailUrl: string | null };
+type Downloaded = {
+  videoUrl: string;
+  filepath: string;
+  thumbnailUrl: string | null;
+};
 
 async function downloadOne(
   videoUrl: string,
@@ -89,6 +98,8 @@ async function downloadOne(
     "bestaudio[ext=m4a]/bestaudio",
     "--add-metadata",
     "--no-mtime",
+    // Write the cover next to the audio file. Disk lookup after.
+    "--write-thumbnail",
     "--print",
     "after_move:%(filepath)s",
     "--print",
@@ -102,21 +113,7 @@ async function downloadOne(
   const filepath = lines[0];
   const thumbnailUrl = lines[1] && lines[1] !== "NA" ? lines[1] : null;
   if (!filepath) throw new Error(`no filepath for ${videoUrl}`);
-  return { filepath, thumbnailUrl };
-}
-
-async function fetchCover(
-  url: string | null
-): Promise<{ data: Buffer; mime: string } | null> {
-  if (!url) return null;
-  try {
-    const r = await fetch(url, { signal: AbortSignal.timeout(7000) });
-    if (!r.ok) return null;
-    const mime = r.headers.get("content-type") || "image/jpeg";
-    return { data: Buffer.from(await r.arrayBuffer()), mime };
-  } catch {
-    return null;
-  }
+  return { videoUrl, filepath, thumbnailUrl };
 }
 
 async function mapConcurrent<T, U>(
@@ -159,18 +156,21 @@ export async function POST(req: Request) {
       (vu, i) => downloadOne(vu, tmp, i + 1)
     );
 
-    // For each track: read file, fetch its cover, ingest. All in parallel.
+    // For each track: read file, find its cover, ingest. All in parallel.
     const songs = await Promise.all(
-      downloads.map(async ({ filepath, thumbnailUrl }) => {
-        const [buf, externalCover] = await Promise.all([
+      downloads.map(async ({ videoUrl, filepath, thumbnailUrl }) => {
+        const [buf, diskCover] = await Promise.all([
           readFile(filepath),
-          fetchCover(thumbnailUrl),
+          findThumbnailOnDisk(filepath),
         ]);
+        const externalCover =
+          diskCover ?? (await fetchCoverFromUrl(thumbnailUrl));
         return processAudioBuffer({
           buf,
           format: formatFromPath(filepath),
           source: "youtube",
-          source_url: url,
+          // Per-video URL so future backfill/refetch is possible.
+          source_url: videoUrl,
           overrideAlbum: playlistTitle,
           externalCover,
         });

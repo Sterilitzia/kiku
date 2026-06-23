@@ -9,6 +9,7 @@ export type Song = {
   source: "url" | "youtube";
   source_url: string | null;
   added_at: number;
+  liked_at: number | null;
 };
 
 export type Album = {

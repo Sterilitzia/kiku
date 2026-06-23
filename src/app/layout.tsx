@@ -2,8 +2,11 @@ import type { Metadata } from "next";
 import { JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { Shell } from "@/components/Shell";
+import { LibraryStats } from "@/components/LibraryStats";
+import { Notifications } from "@/components/Notifications";
 import { PlayerProvider } from "@/lib/player-context";
 import { ThemeProvider, themeBootScript } from "@/lib/theme-context";
+import { NotificationProvider } from "@/lib/notifications-context";
 
 const jbMono = JetBrains_Mono({
   variable: "--font-jb-mono",
@@ -30,9 +33,12 @@ export default function RootLayout({
       </head>
       <body className="min-h-full h-screen overflow-hidden">
         <ThemeProvider>
-          <PlayerProvider>
-            <Shell>{children}</Shell>
-          </PlayerProvider>
+          <NotificationProvider>
+            <PlayerProvider>
+              <Shell sidebarStats={<LibraryStats />}>{children}</Shell>
+              <Notifications />
+            </PlayerProvider>
+          </NotificationProvider>
         </ThemeProvider>
       </body>
     </html>

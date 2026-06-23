@@ -4,11 +4,14 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme, type Theme } from "@/lib/theme-context";
+import { usePlayer } from "@/lib/player-context";
+import { EqualizerModal } from "./EqualizerModal";
 
 const nav = [
   { href: "/", label: "songs" },
   { href: "/albums", label: "albums" },
   { href: "/playlists", label: "playlists" },
+  { href: "/liked", label: "liked" },
 ];
 
 function useCollapsed(key: string, defaultOpen = true) {
@@ -31,10 +34,18 @@ function useCollapsed(key: string, defaultOpen = true) {
   return [open, toggle] as const;
 }
 
-export function LeftSidebar({ onAddTrack }: { onAddTrack: () => void }) {
+export function LeftSidebar({
+  onAddTrack,
+  sidebarStats,
+}: {
+  onAddTrack: () => void;
+  sidebarStats?: React.ReactNode;
+}) {
   const pathname = usePathname();
   const router = useRouter();
   const { theme, setTheme } = useTheme();
+  const { eqEnabled, toggleEQ } = usePlayer();
+  const [eqOpen, setEqOpen] = useState(false);
 
   // Tab / Shift+Tab cycles through library nav routes. Skipped while typing
   // so form-focus management still works.
@@ -112,12 +123,6 @@ export function LeftSidebar({ onAddTrack }: { onAddTrack: () => void }) {
         </ul>
       </Section>
 
-      <Section sectionKey="folders" label="folders">
-        <div className="text-xs text-fg-dim pl-6 pr-2 py-1.5">
-          (coming soon)
-        </div>
-      </Section>
-
       <Section sectionKey="settings" label="settings">
         <div className="pl-6 pr-3 py-1.5">
           <div className="text-[10px] text-fg-dim mb-1.5">theme</div>
@@ -140,16 +145,44 @@ export function LeftSidebar({ onAddTrack }: { onAddTrack: () => void }) {
             })}
           </div>
         </div>
+        <div className="pl-6 pr-3 py-1.5 mt-1">
+          <div className="text-[10px] text-fg-dim mb-1.5">equalizer</div>
+          <div className="flex gap-1">
+            <button
+              onClick={toggleEQ}
+              className={`flex-1 px-2 py-1 text-xs border transition-colors ${
+                eqEnabled
+                  ? "border-accent text-accent"
+                  : "border-border text-fg-muted hover:text-fg"
+              }`}
+              aria-pressed={eqEnabled}
+              aria-label="toggle equalizer"
+            >
+              {eqEnabled ? "on" : "off"}
+            </button>
+            <button
+              onClick={() => setEqOpen(true)}
+              className="flex-1 px-2 py-1 text-xs border border-border text-fg-muted hover:text-fg hover:border-accent transition-colors"
+              aria-label="open equalizer"
+            >
+              edit
+            </button>
+          </div>
+        </div>
       </Section>
 
-      <div className="mt-auto p-3 border-t border-border shrink-0">
-        <button
-          onClick={onAddTrack}
-          className="w-full text-left px-2 py-2 text-sm text-fg-muted hover:text-fg hover:bg-surface transition-colors flex items-center gap-2"
-        >
-          <span className="text-accent">+</span> add track
-        </button>
+      <div className="mt-auto shrink-0">
+        {sidebarStats}
+        <div className="p-3 border-t border-border">
+          <button
+            onClick={onAddTrack}
+            className="w-full text-left px-2 py-2 text-sm text-fg-muted hover:text-fg hover:bg-surface transition-colors flex items-center gap-2"
+          >
+            <span className="text-accent">+</span> add track
+          </button>
+        </div>
       </div>
+      {eqOpen && <EqualizerModal onClose={() => setEqOpen(false)} />}
     </aside>
   );
 }

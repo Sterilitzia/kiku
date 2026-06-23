@@ -1,4 +1,42 @@
 import "server-only";
+import { readFile } from "node:fs/promises";
+
+const THUMB_CANDIDATES: Array<{ ext: string; mime: string }> = [
+  { ext: "jpg", mime: "image/jpeg" },
+  { ext: "jpeg", mime: "image/jpeg" },
+  { ext: "webp", mime: "image/webp" },
+  { ext: "png", mime: "image/png" },
+];
+
+// Looks for a thumbnail file written alongside the audio file by
+// yt-dlp --write-thumbnail. Same stem, just a different image extension.
+export async function findThumbnailOnDisk(
+  audioPath: string
+): Promise<{ data: Buffer; mime: string } | null> {
+  const stem = audioPath.replace(/\.[^.]+$/, "");
+  for (const { ext, mime } of THUMB_CANDIDATES) {
+    try {
+      const buf = await readFile(`${stem}.${ext}`);
+      if (buf.byteLength > 0) return { data: buf, mime };
+    } catch {}
+  }
+  return null;
+}
+
+export async function fetchCoverFromUrl(
+  url: string | null
+): Promise<{ data: Buffer; mime: string } | null> {
+  if (!url) return null;
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(7000) });
+    if (!r.ok) return null;
+    const mime = r.headers.get("content-type") || "image/jpeg";
+    if (!mime.startsWith("image/")) return null;
+    return { data: Buffer.from(await r.arrayBuffer()), mime };
+  } catch {
+    return null;
+  }
+}
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { putObject } from "./r2";
@@ -88,6 +126,7 @@ export async function processAudioBuffer(opts: ProcessOpts): Promise<Song> {
     duration: meta.duration,
     cover_url,
     storage_key,
+    liked_at: null,
     source: opts.source,
     source_url: opts.source_url,
     added_at: Date.now(),

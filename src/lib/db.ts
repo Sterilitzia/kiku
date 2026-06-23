@@ -63,6 +63,14 @@ function getDb() {
   if (!colNames.has("cover_key")) {
     _db.exec(`ALTER TABLE playlists ADD COLUMN cover_key TEXT`);
   }
+  const songCols = _db
+    .prepare(`PRAGMA table_info(songs)`)
+    .all() as Array<{ name: string }>;
+  const songColNames = new Set(songCols.map((c) => c.name));
+  if (!songColNames.has("liked_at")) {
+    _db.exec(`ALTER TABLE songs ADD COLUMN liked_at INTEGER`);
+    _db.exec(`CREATE INDEX IF NOT EXISTS idx_songs_liked ON songs(liked_at DESC)`);
+  }
   return _db;
 }
 
@@ -160,6 +168,48 @@ export function saveLyrics(
        VALUES (?, ?, ?, ?)`
     )
     .run(id, synced, plain, Date.now());
+}
+
+export function getStats(): {
+  songs: number;
+  albums: number;
+  playlists: number;
+  liked: number;
+} {
+  const db = getDb();
+  const songs = (
+    db.prepare(`SELECT COUNT(*) AS c FROM songs`).get() as { c: number }
+  ).c;
+  const albums = (
+    db
+      .prepare(
+        `SELECT COUNT(DISTINCT album) AS c FROM songs WHERE album IS NOT NULL AND album <> ''`
+      )
+      .get() as { c: number }
+  ).c;
+  const playlists = (
+    db.prepare(`SELECT COUNT(*) AS c FROM playlists`).get() as { c: number }
+  ).c;
+  const liked = (
+    db
+      .prepare(`SELECT COUNT(*) AS c FROM songs WHERE liked_at IS NOT NULL`)
+      .get() as { c: number }
+  ).c;
+  return { songs, albums, playlists, liked };
+}
+
+export function listLikedSongs(): Song[] {
+  return getDb()
+    .prepare(
+      `SELECT * FROM songs WHERE liked_at IS NOT NULL ORDER BY liked_at DESC`
+    )
+    .all() as Song[];
+}
+
+export function setLikedAt(songId: string, likedAt: number | null) {
+  getDb()
+    .prepare(`UPDATE songs SET liked_at = ? WHERE id = ?`)
+    .run(likedAt, songId);
 }
 
 export function getSongsByAlbum(name: string): Song[] {

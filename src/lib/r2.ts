@@ -73,4 +73,43 @@ export async function deleteObject(key: string) {
   await client().send(
     new DeleteObjectCommand({ Bucket: bucket(), Key: key })
   );
+  invalidateObjectCache(key);
+}
+
+// In-memory cache for small frequently-fetched objects (covers).
+// Avoids round-tripping to R2 on every page navigation. Bytes are also
+// served to the browser with Cache-Control so most requests don't hit
+// the server at all after the first paint.
+type CachedObject = { data: Buffer; contentType: string; at: number };
+const objectCache = new Map<string, CachedObject>();
+const OBJECT_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+
+export async function getObject(
+  key: string
+): Promise<{ data: Buffer; contentType: string }> {
+  const result = await client().send(
+    new GetObjectCommand({ Bucket: bucket(), Key: key })
+  );
+  if (!result.Body) throw new Error("empty body");
+  const data = Buffer.from(await result.Body.transformToByteArray());
+  return {
+    data,
+    contentType: result.ContentType ?? "application/octet-stream",
+  };
+}
+
+export async function getObjectCached(
+  key: string
+): Promise<{ data: Buffer; contentType: string }> {
+  const hit = objectCache.get(key);
+  if (hit && Date.now() - hit.at < OBJECT_CACHE_TTL_MS) {
+    return { data: hit.data, contentType: hit.contentType };
+  }
+  const fresh = await getObject(key);
+  objectCache.set(key, { ...fresh, at: Date.now() });
+  return fresh;
+}
+
+export function invalidateObjectCache(key: string) {
+  objectCache.delete(key);
 }

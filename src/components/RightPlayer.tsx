@@ -3,6 +3,7 @@
 import { usePlayer } from "@/lib/player-context";
 import { Waveform } from "./Waveform";
 import { Lyrics } from "./Lyrics";
+import { QueuePanel } from "./QueuePanel";
 
 function fmt(t: number) {
   if (!isFinite(t)) return "0:00";
@@ -31,7 +32,7 @@ export function RightPlayer() {
 
 
   return (
-    <aside className="flex flex-col h-full p-6">
+    <aside className="flex flex-col h-full p-6 min-w-0 overflow-x-hidden">
       <div className="aspect-square w-full bg-surface border border-border overflow-hidden relative">
         {current?.cover_url ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -143,6 +144,8 @@ export function RightPlayer() {
       <Waveform />
 
       <Lyrics />
+
+      <QueuePanel />
 
       <div className="mt-auto pt-6 border-t border-border text-[10px] text-fg-dim">
         <div>listen.</div>

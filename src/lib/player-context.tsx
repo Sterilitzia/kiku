@@ -12,6 +12,16 @@ import type { Song } from "./types";
 
 export type LoopMode = "off" | "all" | "one";
 
+export const EQ_BANDS = [
+  { freq: 60, q: 1.0, label: "60" },
+  { freq: 250, q: 1.0, label: "250" },
+  { freq: 1000, q: 1.0, label: "1k" },
+  { freq: 4000, q: 1.0, label: "4k" },
+  { freq: 12000, q: 1.0, label: "12k" },
+] as const;
+
+const FLAT_GAINS = EQ_BANDS.map(() => 0);
+
 type Ctx = {
   current: Song | null;
   isPlaying: boolean;
@@ -29,6 +39,15 @@ type Ctx = {
   setVol: (v: number) => void;
   cycleLoop: () => void;
   toggleShuffle: () => void;
+  addToQueue: (song: Song) => void;
+  playNext: (song: Song) => void;
+  removeFromQueue: (songId: string) => void;
+  clearQueue: () => void;
+  bandGains: number[];
+  eqEnabled: boolean;
+  setBandGain: (index: number, gain: number) => void;
+  toggleEQ: () => void;
+  resetEQ: () => void;
   audioRef: React.RefObject<HTMLAudioElement | null>;
   analyserRef: React.RefObject<AnalyserNode | null>;
 };
@@ -45,7 +64,61 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
+  const filtersRef = useRef<BiquadFilterNode[]>([]);
   const corsDisabledRef = useRef(false);
+
+  const [bandGains, setBandGains] = useState<number[]>(() => [...FLAT_GAINS]);
+  const [eqEnabled, setEqEnabled] = useState(true);
+  // Stable refs so setupAnalyser can read latest values without re-binding.
+  const bandGainsRef = useRef(bandGains);
+  const eqEnabledRef = useRef(eqEnabled);
+  useEffect(() => {
+    bandGainsRef.current = bandGains;
+  }, [bandGains]);
+  useEffect(() => {
+    eqEnabledRef.current = eqEnabled;
+  }, [eqEnabled]);
+
+  // Hydrate EQ from localStorage
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("kiku-eq");
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as {
+        gains?: number[];
+        enabled?: boolean;
+      };
+      if (
+        Array.isArray(parsed.gains) &&
+        parsed.gains.length === EQ_BANDS.length &&
+        parsed.gains.every((g) => typeof g === "number")
+      ) {
+        setBandGains(parsed.gains);
+      }
+      if (typeof parsed.enabled === "boolean") setEqEnabled(parsed.enabled);
+    } catch {}
+  }, []);
+
+  // Persist EQ to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        "kiku-eq",
+        JSON.stringify({ gains: bandGains, enabled: eqEnabled })
+      );
+    } catch {}
+  }, [bandGains, eqEnabled]);
+
+  // Apply EQ state to filter chain (smooth-ramps via setValueAtTime)
+  useEffect(() => {
+    const filters = filtersRef.current;
+    if (filters.length === 0) return;
+    const ctx = audioCtxRef.current;
+    const now = ctx?.currentTime ?? 0;
+    filters.forEach((f, i) => {
+      f.gain.setValueAtTime(eqEnabled ? bandGains[i] : 0, now);
+    });
+  }, [bandGains, eqEnabled]);
 
   const [current, setCurrent] = useState<Song | null>(null);
   const [queue, setQueue] = useState<Song[]>([]);
@@ -104,13 +177,33 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (!Ctx) return;
       const ctx = new Ctx();
       const src = ctx.createMediaElementSource(el);
+
+      // Build the EQ filter chain — one peaking BiquadFilter per band.
+      const filters = EQ_BANDS.map(({ freq, q }, i) => {
+        const f = ctx.createBiquadFilter();
+        f.type = "peaking";
+        f.frequency.value = freq;
+        f.Q.value = q;
+        f.gain.value = eqEnabledRef.current ? bandGainsRef.current[i] : 0;
+        return f;
+      });
+
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 128;
       analyser.smoothingTimeConstant = 0.75;
-      src.connect(analyser);
+
+      // Chain: src → filter[0] → filter[1] → ... → analyser → destination
+      let prev: AudioNode = src;
+      for (const f of filters) {
+        prev.connect(f);
+        prev = f;
+      }
+      prev.connect(analyser);
       analyser.connect(ctx.destination);
+
       audioCtxRef.current = ctx;
       analyserRef.current = analyser;
+      filtersRef.current = filters;
     } catch (e) {
       console.warn("[kiku] AudioContext setup failed:", e);
     }
@@ -190,6 +283,55 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toggleShuffle = useCallback(() => setShuffle((s) => !s), []);
+
+  const addToQueue = useCallback((song: Song) => {
+    setQueue((prev) => {
+      if (prev.some((s) => s.id === song.id)) return prev;
+      return [...prev, song];
+    });
+  }, []);
+
+  const playNext = useCallback(
+    (song: Song) => {
+      setQueue((prev) => {
+        const filtered = prev.filter((s) => s.id !== song.id);
+        const i = filtered.findIndex((s) => s.id === current?.id);
+        if (i < 0) return [song, ...filtered];
+        return [
+          ...filtered.slice(0, i + 1),
+          song,
+          ...filtered.slice(i + 1),
+        ];
+      });
+    },
+    [current]
+  );
+
+  const removeFromQueue = useCallback((songId: string) => {
+    setQueue((prev) => prev.filter((s) => s.id !== songId));
+  }, []);
+
+  const clearQueue = useCallback(() => {
+    // Keep the currently-playing song in the queue (clearing it would
+    // make next/prev no-op while audio is still playing).
+    setQueue((prev) => {
+      if (!current) return [];
+      const cur = prev.find((s) => s.id === current.id);
+      return cur ? [cur] : [];
+    });
+  }, [current]);
+
+  const setBandGain = useCallback((index: number, gain: number) => {
+    setBandGains((prev) => {
+      if (index < 0 || index >= prev.length) return prev;
+      const next = prev.slice();
+      next[index] = gain;
+      return next;
+    });
+  }, []);
+
+  const toggleEQ = useCallback(() => setEqEnabled((e) => !e), []);
+  const resetEQ = useCallback(() => setBandGains([...FLAT_GAINS]), []);
 
   // Global keyboard shortcuts
   //   space         → play/pause (when not typing)
@@ -321,6 +463,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setVol: setVolume,
         cycleLoop,
         toggleShuffle,
+        addToQueue,
+        playNext,
+        removeFromQueue,
+        clearQueue,
+        bandGains,
+        eqEnabled,
+        setBandGain,
+        toggleEQ,
+        resetEQ,
         audioRef,
         analyserRef,
       }}

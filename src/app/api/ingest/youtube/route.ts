@@ -3,7 +3,12 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { processAudioBuffer, formatFromPath } from "@/lib/ingest";
+import {
+  processAudioBuffer,
+  formatFromPath,
+  findThumbnailOnDisk,
+  fetchCoverFromUrl,
+} from "@/lib/ingest";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -20,8 +25,13 @@ function runYtDlp(url: string, outDir: string): Promise<YtResult> {
       "bestaudio[ext=m4a]/bestaudio",
       "--add-metadata",
       "--no-mtime",
+      // Write the cover to disk alongside the audio. Reliable per-track
+      // — works even when %(thumbnail)s would have returned NA.
+      "--write-thumbnail",
       "--print",
       "after_move:%(filepath)s",
+      // Keep the URL as a fallback in case --write-thumbnail dropped
+      // (e.g. video has no resolvable thumbnail at all).
       "--print",
       "after_move:%(thumbnail)s",
       "-o",
@@ -50,20 +60,6 @@ function runYtDlp(url: string, outDir: string): Promise<YtResult> {
   });
 }
 
-async function fetchCover(
-  url: string | null
-): Promise<{ data: Buffer; mime: string } | null> {
-  if (!url) return null;
-  try {
-    const r = await fetch(url, { signal: AbortSignal.timeout(7000) });
-    if (!r.ok) return null;
-    const mime = r.headers.get("content-type") || "image/jpeg";
-    return { data: Buffer.from(await r.arrayBuffer()), mime };
-  } catch {
-    return null;
-  }
-}
-
 export async function POST(req: Request) {
   let url: string;
   try {
@@ -78,10 +74,11 @@ export async function POST(req: Request) {
   const tmp = await mkdtemp(path.join(os.tmpdir(), "kiku-yt-"));
   try {
     const { filepath, thumbnailUrl } = await runYtDlp(url, tmp);
-    const [buf, externalCover] = await Promise.all([
-      readFile(filepath),
-      fetchCover(thumbnailUrl),
-    ]);
+    const buf = await readFile(filepath);
+    // Disk first (always present if --write-thumbnail succeeded), URL fallback.
+    const externalCover =
+      (await findThumbnailOnDisk(filepath)) ??
+      (await fetchCoverFromUrl(thumbnailUrl));
     const song = await processAudioBuffer({
       buf,
       format: formatFromPath(filepath),

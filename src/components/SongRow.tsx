@@ -42,7 +42,7 @@ export function SongList({
   }
 
   const grid =
-    "grid grid-cols-[2rem_1fr_1fr_1fr_4rem_5rem] gap-4 px-3 py-2 items-center";
+    "grid grid-cols-[2rem_1fr_1fr_1fr_4rem_6.5rem] gap-4 px-3 py-2 items-center";
 
   return (
     <div className="px-8 pb-12">
@@ -155,7 +155,7 @@ function Row({
   }
 
   const grid =
-    "grid grid-cols-[2rem_1fr_1fr_1fr_4rem_5rem] gap-4 px-3 py-2 items-center";
+    "grid grid-cols-[2rem_1fr_1fr_1fr_4rem_6.5rem] gap-4 px-3 py-2 items-center";
 
   if (editMode) {
     const d =
@@ -291,6 +291,7 @@ function Row({
           {fmt(song.duration)}
         </span>
         <span className="flex items-center justify-end gap-2">
+          <LikeButton song={song} />
           {!removeFromPlaylistId && (
             <button
               onClick={(e) => {
@@ -298,8 +299,8 @@ function Row({
                 setAddOpen(true);
               }}
               className="opacity-0 group-hover:opacity-100 text-fg-dim hover:text-fg text-xl leading-none px-1 transition-opacity"
-              aria-label="add to playlist"
-              title="add to playlist"
+              aria-label="add to playlist or queue"
+              title="add to playlist / queue"
             >
               +
             </button>
@@ -336,9 +337,69 @@ function Row({
       {addOpen && (
         <AddToPlaylistModal
           songIds={[song.id]}
+          songs={[song]}
           onClose={() => setAddOpen(false)}
         />
       )}
     </>
+  );
+}
+
+function LikeButton({ song }: { song: Song }) {
+  const router = useRouter();
+  const [liked, setLiked] = useState(!!song.liked_at);
+  const [busy, setBusy] = useState(false);
+
+  // Sync local state if the underlying song prop changes (e.g. after refresh).
+  useEffect(() => {
+    setLiked(!!song.liked_at);
+  }, [song.liked_at]);
+
+  async function toggle(e: React.MouseEvent) {
+    e.stopPropagation();
+    if (busy) return;
+    const next = !liked;
+    setLiked(next);
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/songs/${song.id}/like`, {
+        method: next ? "POST" : "DELETE",
+      });
+      if (!res.ok && res.status !== 204) throw new Error();
+      router.refresh();
+    } catch {
+      setLiked(!next);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <button
+      onClick={toggle}
+      disabled={busy}
+      className={`leading-none px-1 transition-opacity ${
+        liked
+          ? "opacity-100 text-accent"
+          : "opacity-0 group-hover:opacity-100 text-fg-dim hover:text-fg"
+      }`}
+      aria-label={liked ? "unlike" : "like"}
+      aria-pressed={liked}
+      title={liked ? "unlike" : "like"}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        width="14"
+        height="14"
+        fill={liked ? "currentColor" : "none"}
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+      </svg>
+    </button>
   );
 }
