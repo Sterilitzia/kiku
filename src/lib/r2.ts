@@ -76,13 +76,24 @@ export async function deleteObject(key: string) {
   invalidateObjectCache(key);
 }
 
-// In-memory cache for small frequently-fetched objects (covers).
-// Avoids round-tripping to R2 on every page navigation. Bytes are also
-// served to the browser with Cache-Control so most requests don't hit
-// the server at all after the first paint.
+// In-memory LRU for small frequently-fetched objects (covers). Map preserves
+// insertion order, so we get LRU by delete-then-set on hit and evicting the
+// oldest key when over cap. Browser also caches via Cache-Control headers;
+// this layer just kills the first-paint round-trip per cover.
 type CachedObject = { data: Buffer; contentType: string; at: number };
 const objectCache = new Map<string, CachedObject>();
-const OBJECT_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+const OBJECT_CACHE_TTL_MS = 60 * 60 * 1000;
+const OBJECT_CACHE_MAX_ENTRIES = 200;
+
+function cacheSet(key: string, value: CachedObject) {
+  if (objectCache.has(key)) objectCache.delete(key);
+  objectCache.set(key, value);
+  while (objectCache.size > OBJECT_CACHE_MAX_ENTRIES) {
+    const oldest = objectCache.keys().next().value;
+    if (oldest === undefined) break;
+    objectCache.delete(oldest);
+  }
+}
 
 export async function getObject(
   key: string
@@ -103,11 +114,22 @@ export async function getObjectCached(
 ): Promise<{ data: Buffer; contentType: string }> {
   const hit = objectCache.get(key);
   if (hit && Date.now() - hit.at < OBJECT_CACHE_TTL_MS) {
+    cacheSet(key, hit);
     return { data: hit.data, contentType: hit.contentType };
   }
   const fresh = await getObject(key);
-  objectCache.set(key, { ...fresh, at: Date.now() });
+  cacheSet(key, { ...fresh, at: Date.now() });
   return fresh;
+}
+
+// Warm the cache with bytes we already have in memory (e.g. at ingest time)
+// so the first /api/cover/[id] hit doesn't round-trip to R2.
+export function primeObjectCache(
+  key: string,
+  data: Buffer,
+  contentType: string
+) {
+  cacheSet(key, { data, contentType, at: Date.now() });
 }
 
 export function invalidateObjectCache(key: string) {

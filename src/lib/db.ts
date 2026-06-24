@@ -102,7 +102,12 @@ export function deleteSong(id: string) {
 
 export function updateSong(
   id: string,
-  fields: { title?: string; artist?: string | null; album?: string | null }
+  fields: {
+    title?: string;
+    artist?: string | null;
+    album?: string | null;
+    cover_url?: string | null;
+  }
 ) {
   const sets: string[] = [];
   const params: Record<string, unknown> = { id };
@@ -118,12 +123,23 @@ export function updateSong(
     sets.push("album = @album");
     params.album = fields.album;
   }
+  if (fields.cover_url !== undefined) {
+    sets.push("cover_url = @cover_url");
+    params.cover_url = fields.cover_url;
+  }
   if (sets.length === 0) return;
   getDb()
     .prepare(`UPDATE songs SET ${sets.join(", ")} WHERE id = @id`)
     .run(params);
-  // Lyrics cache was keyed off the now-stale name; force a fresh lookup.
-  getDb().prepare(`DELETE FROM lyrics WHERE song_id = ?`).run(id);
+  // Lyrics cache was keyed off the now-stale name. Skip when the only change
+  // is the cover_url — that doesn't affect lyrics matching.
+  const identityChanged =
+    fields.title !== undefined ||
+    fields.artist !== undefined ||
+    fields.album !== undefined;
+  if (identityChanged) {
+    getDb().prepare(`DELETE FROM lyrics WHERE song_id = ?`).run(id);
+  }
 }
 
 export function renameAlbum(from: string, to: string) {

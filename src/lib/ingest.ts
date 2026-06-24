@@ -39,9 +39,9 @@ export async function fetchCoverFromUrl(
 }
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { putObject } from "./r2";
-import { readAudioMeta, type ParsedMeta } from "./metadata";
-import { insertSong } from "./db";
+import { putObject, primeObjectCache } from "./r2";
+import { readAudioMeta } from "./metadata";
+import { insertSong, updateSong } from "./db";
 import { lookupSong } from "./itunes";
 import type { Song } from "./types";
 
@@ -78,45 +78,25 @@ type ProcessOpts = {
 export async function processAudioBuffer(opts: ProcessOpts): Promise<Song> {
   const meta = await readAudioMeta(opts.buf, opts.format.mime);
   const title = meta.title || opts.fallbackTitle || "untitled";
-  let artist = meta.artist;
-  let album = opts.overrideAlbum ?? meta.album;
-  let cover: ParsedMeta["cover"] = meta.cover ?? opts.externalCover ?? null;
-
-  // Skip external lookup when album is already known (album-ingest path):
-  // yt-dlp's --add-metadata reliably gives artist, and the playlist title is
-  // the album, so the lookup just costs latency.
-  const needsLookup =
-    !opts.overrideAlbum && (!album || !artist || !cover);
-  if (needsLookup) {
-    const hit = await lookupSong(title, artist);
-    if (hit) {
-      album = album || hit.album;
-      artist = artist || hit.artist;
-      if (!cover && hit.artworkUrl) {
-        try {
-          const r = await fetch(hit.artworkUrl, {
-            signal: AbortSignal.timeout(6000),
-          });
-          if (r.ok) {
-            cover = {
-              data: Buffer.from(await r.arrayBuffer()),
-              mime: "image/jpeg",
-            };
-          }
-        } catch {}
-      }
-    }
-  }
+  const artist = meta.artist;
+  const album = opts.overrideAlbum ?? meta.album;
+  const cover = meta.cover ?? opts.externalCover ?? null;
 
   const id = randomUUID();
   const storage_key = `songs/${id}.${opts.format.ext}`;
-  await putObject(storage_key, opts.buf, opts.format.mime);
 
+  // Audio + cover upload in parallel. Prime the in-memory cover cache before
+  // awaiting so the first /api/cover/[id] hit doesn't round-trip to R2.
+  const uploads: Promise<unknown>[] = [
+    putObject(storage_key, opts.buf, opts.format.mime),
+  ];
   let cover_url: string | null = null;
   if (cover) {
-    await putObject(`covers/${id}`, cover.data, cover.mime);
+    primeObjectCache(`covers/${id}`, cover.data, cover.mime);
+    uploads.push(putObject(`covers/${id}`, cover.data, cover.mime));
     cover_url = `/api/cover/${id}`;
   }
+  await Promise.all(uploads);
 
   const song: Song = {
     id,
@@ -132,7 +112,68 @@ export async function processAudioBuffer(opts: ProcessOpts): Promise<Song> {
     added_at: Date.now(),
   };
   insertSong(song);
+
+  // iTunes/MusicBrainz enrichment runs in the background — yt-dlp's metadata
+  // is usually enough to play the song immediately, and the lookup adds 1-3s
+  // of latency the user shouldn't have to wait for. Skip on album ingest
+  // (the playlist title is the album, and per-track artist is already set).
+  const needsLookup =
+    !opts.overrideAlbum && (!album || !artist || !cover);
+  if (needsLookup) {
+    void enrichSongInBackground({
+      id,
+      title,
+      hasArtist: !!artist,
+      hasAlbum: !!album,
+      hasCover: !!cover,
+      currentArtist: artist,
+    });
+  }
+
   return song;
+}
+
+type EnrichArgs = {
+  id: string;
+  title: string;
+  hasArtist: boolean;
+  hasAlbum: boolean;
+  hasCover: boolean;
+  currentArtist: string | null;
+};
+
+async function enrichSongInBackground(args: EnrichArgs): Promise<void> {
+  try {
+    const hit = await lookupSong(args.title, args.currentArtist);
+    if (!hit) return;
+
+    const updates: {
+      artist?: string | null;
+      album?: string | null;
+      cover_url?: string | null;
+    } = {};
+    if (!args.hasArtist && hit.artist) updates.artist = hit.artist;
+    if (!args.hasAlbum && hit.album) updates.album = hit.album;
+
+    if (!args.hasCover && hit.artworkUrl) {
+      try {
+        const r = await fetch(hit.artworkUrl, {
+          signal: AbortSignal.timeout(6000),
+        });
+        if (r.ok) {
+          const data = Buffer.from(await r.arrayBuffer());
+          const mime = r.headers.get("content-type") ?? "image/jpeg";
+          primeObjectCache(`covers/${args.id}`, data, mime);
+          await putObject(`covers/${args.id}`, data, mime);
+          updates.cover_url = `/api/cover/${args.id}`;
+        }
+      } catch {}
+    }
+
+    if (Object.keys(updates).length > 0) updateSong(args.id, updates);
+  } catch (e) {
+    console.warn(`[kiku] enrichment failed for ${args.id}:`, e);
+  }
 }
 
 // Back-compat shim — callers still using the old name keep working.
