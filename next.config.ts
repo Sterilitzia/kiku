@@ -12,6 +12,11 @@ const nextConfig: NextConfig = {
     "@smithy/node-http-handler",
     "music-metadata",
   ],
+  // Pin the workspace root explicitly. There's a stray package.json in $HOME
+  // (an old dat.gui experiment) which makes Next auto-infer the home dir as
+  // root and trace-scan the entire home tree on every compile — webpack hangs
+  // forever.
+  outputFileTracingRoot: process.cwd(),
   devIndicators: false,
   // Turbopack hangs silently on startup with this Next 16.2.7 build
   // (no port bind, no error). Sticking with webpack until upstream fixes.
