@@ -4,6 +4,7 @@ import { usePlayer } from "@/lib/player-context";
 import { Waveform } from "./Waveform";
 import { Lyrics } from "./Lyrics";
 import { QueuePanel } from "./QueuePanel";
+import { DitheredImage } from "./DitheredImage";
 
 function fmt(t: number) {
   if (!isFinite(t)) return "0:00";
@@ -35,11 +36,11 @@ export function RightPlayer() {
     <aside className="flex flex-col h-full p-6 min-w-0 overflow-x-hidden">
       <div className="aspect-square w-full bg-surface border border-border overflow-hidden relative">
         {current?.cover_url ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
+          <DitheredImage
             src={current.cover_url}
             alt={current.album ?? "cover"}
             className="absolute inset-0 w-full h-full object-cover"
+            resolution={480}
           />
         ) : (
           <div className="absolute inset-0 grid place-items-center text-fg-dim text-xs">

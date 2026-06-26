@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import type { Playlist } from "@/lib/types";
 import { CreatePlaylistModal } from "./CreatePlaylistModal";
+import { DitheredImage } from "./DitheredImage";
 
 export function PlaylistGrid({ playlists }: { playlists: Playlist[] }) {
   const [creating, setCreating] = useState(false);
@@ -46,8 +47,7 @@ function PlaylistCard({ playlist }: { playlist: Playlist }) {
       >
         <div className="aspect-square bg-surface border border-border group-hover:border-accent transition-colors overflow-hidden grid place-items-center text-fg-dim text-xs">
           {cover ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
+            <DitheredImage
               src={cover}
               alt={playlist.name}
               className="w-full h-full object-cover"

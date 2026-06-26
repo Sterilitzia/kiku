@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Playlist } from "@/lib/types";
+import { DitheredImage } from "./DitheredImage";
 
 export function PlaylistDetail({ playlist }: { playlist: Playlist }) {
   const router = useRouter();
@@ -92,11 +93,11 @@ export function PlaylistDetail({ playlist }: { playlist: Playlist }) {
           >
             {coverUrl ? (
               <>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
+                <DitheredImage
                   src={coverUrl}
                   alt={playlist.name}
                   className="w-full h-full object-cover"
+                  resolution={400}
                 />
                 <span className="absolute inset-0 bg-base/70 opacity-0 group-hover:opacity-100 transition-opacity grid place-items-center text-fg text-[10px] uppercase tracking-[0.2em]">
                   {uploading ? "uploading…" : "change"}

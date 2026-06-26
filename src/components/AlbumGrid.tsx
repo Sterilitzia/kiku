@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { Album } from "@/lib/types";
+import { DitheredImage } from "./DitheredImage";
 
 export function AlbumGrid({ albums }: { albums: Album[] }) {
   if (albums.length === 0) {
@@ -63,8 +64,7 @@ function AlbumCard({ album }: { album: Album }) {
       <li className="group">
         <div className="aspect-square bg-surface border border-border grid place-items-center text-fg-dim text-xs overflow-hidden">
           {album.cover_url ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
+            <DitheredImage
               src={album.cover_url}
               alt={album.name}
               className="w-full h-full object-cover"
@@ -109,8 +109,7 @@ function AlbumCard({ album }: { album: Album }) {
       >
         <div className="aspect-square bg-surface border border-border group-hover:border-accent transition-colors overflow-hidden grid place-items-center text-fg-dim text-xs">
           {album.cover_url ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
+            <DitheredImage
               src={album.cover_url}
               alt={album.name}
               className="w-full h-full object-cover"
