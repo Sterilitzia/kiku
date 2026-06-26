@@ -5,6 +5,7 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
+  ListObjectsV2Command,
 } from "@aws-sdk/client-s3";
 import { NodeHttpHandler } from "@smithy/node-http-handler";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
@@ -134,4 +135,25 @@ export function primeObjectCache(
 
 export function invalidateObjectCache(key: string) {
   objectCache.delete(key);
+}
+
+// Walks the bucket, summing object sizes. Pages through ContinuationToken so
+// it works past 1000 objects. Callers should cache — this hits R2 over the
+// wire each time.
+export async function listBucketUsageBytes(): Promise<number> {
+  let total = 0;
+  let token: string | undefined;
+  do {
+    const res = await client().send(
+      new ListObjectsV2Command({
+        Bucket: bucket(),
+        ContinuationToken: token,
+      })
+    );
+    for (const obj of res.Contents ?? []) {
+      total += obj.Size ?? 0;
+    }
+    token = res.IsTruncated ? res.NextContinuationToken : undefined;
+  } while (token);
+  return total;
 }
