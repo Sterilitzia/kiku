@@ -66,6 +66,22 @@ input[type="range"]:hover::-webkit-slider-thumb {
 }
 
 
+/* Indeterminate progress sweep — used by ingest UI when we don't have a
+   real percentage (the ingest endpoint blocks until done). 40%-wide bar
+   slides left→right, looping smoothly. */
+@keyframes kiku-progress-sweep {
+  0% { left: -40%; }
+  100% { left: 100%; }
+}
+.kiku-progress-sweep {
+  position: absolute;
+  top: 0;
+  width: 40%;
+  height: 100%;
+  background: var(--color-accent);
+  animation: kiku-progress-sweep 1.2s ease-in-out infinite;
+}
+
 /* scrollbars */
 *::-webkit-scrollbar {
   width: 6px;

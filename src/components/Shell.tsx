@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { LeftSidebar } from "./LeftSidebar";
 import { RightPlayer } from "./RightPlayer";
 import { AddTrackModal } from "./AddTrackModal";
+import { TopProgressStrip } from "./TopProgressStrip";
 
 export function Shell({
   children,
@@ -44,6 +45,7 @@ export function Shell({
       />
       <main className="overflow-y-auto border-x border-border">{children}</main>
       <RightPlayer />
+      <TopProgressStrip />
       {addOpen && <AddTrackModal onClose={() => setAddOpen(false)} />}
     </div>
   );

@@ -227,6 +227,28 @@ export function SearchPanel() {
         </div>
       )}
 
+      {(urlIngesting || ingestingId !== null) && (
+        <div className="mt-4">
+          <div className="relative h-[2px] bg-surface overflow-hidden">
+            <div className="kiku-progress-sweep" />
+          </div>
+          <div className="mt-2 text-[10px] uppercase tracking-[0.2em] text-fg-dim truncate">
+            {(() => {
+              if (urlIngesting) {
+                return classification.kind === "playlist"
+                  ? "ingesting album…"
+                  : "ingesting…";
+              }
+              const r = results?.find((x) => x.id === ingestingId);
+              if (!r) return "ingesting…";
+              return r.kind === "playlist"
+                ? `ingesting album · ${r.title}`
+                : `ingesting · ${r.title}`;
+            })()}
+          </div>
+        </div>
+      )}
+
       {classification.kind !== "search" && (
         <div className="mt-4">
           <div className="text-[10px] uppercase tracking-[0.2em] text-fg-dim mb-2">
