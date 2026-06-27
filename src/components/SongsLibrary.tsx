@@ -21,6 +21,11 @@ export function SongsLibrary({
   const [saving, setSaving] = useState(false);
   const [saveErr, setSaveErr] = useState<string | null>(null);
   const [focusedIdx, setFocusedIdx] = useState<number>(-1);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [anchorIdx, setAnchorIdx] = useState<number>(-1);
+  const [bulkConfirming, setBulkConfirming] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [bulkErr, setBulkErr] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const filtered = useMemo(() => {
@@ -128,9 +133,101 @@ export function SongsLibrary({
     }
   }, [drafts, songs, router, saving]);
 
+  // Cmd/Ctrl click toggles a song; Shift click extends the range from the
+  // last anchor. Anchor moves to whichever song was clicked last.
+  const onSelectClick = useCallback(
+    (index: number, songId: string, e: React.MouseEvent) => {
+      setSelectedIds((prev) => {
+        if (e.shiftKey && anchorIdx >= 0) {
+          const lo = Math.min(anchorIdx, index);
+          const hi = Math.max(anchorIdx, index);
+          const next = new Set(prev);
+          for (let i = lo; i <= hi; i++) {
+            const s = filtered[i];
+            if (s) next.add(s.id);
+          }
+          return next;
+        }
+        const next = new Set(prev);
+        if (next.has(songId)) next.delete(songId);
+        else next.add(songId);
+        return next;
+      });
+      setAnchorIdx(index);
+      setBulkConfirming(false);
+      setBulkErr(null);
+    },
+    [anchorIdx, filtered]
+  );
+
+  const clearSelection = useCallback(() => {
+    setSelectedIds(new Set());
+    setAnchorIdx(-1);
+    setBulkConfirming(false);
+    setBulkErr(null);
+  }, []);
+
+  const bulkDelete = useCallback(async () => {
+    if (bulkDeleting || selectedIds.size === 0) return;
+    if (!bulkConfirming) {
+      setBulkConfirming(true);
+      return;
+    }
+    setBulkDeleting(true);
+    setBulkErr(null);
+    const ids = Array.from(selectedIds);
+    try {
+      let res: Response;
+      if (removeFromPlaylistId) {
+        // Playlist context — no bulk-remove endpoint yet, loop the existing
+        // per-song one. Sequential is fine for personal-use sizes.
+        const failures: string[] = [];
+        for (const id of ids) {
+          const r = await fetch(
+            `/api/playlists/${removeFromPlaylistId}/songs/${id}`,
+            { method: "DELETE" }
+          );
+          if (!r.ok && r.status !== 204) failures.push(id);
+        }
+        if (failures.length > 0) {
+          throw new Error(`${failures.length} removal${failures.length === 1 ? "" : "s"} failed`);
+        }
+        res = new Response(null, { status: 204 });
+      } else {
+        res = await fetch("/api/songs/delete", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ids }),
+        });
+        if (!res.ok) throw new Error(await res.text());
+      }
+      clearSelection();
+      router.refresh();
+    } catch (e) {
+      setBulkErr(e instanceof Error ? e.message : "delete failed");
+    } finally {
+      setBulkDeleting(false);
+    }
+  }, [
+    bulkDeleting,
+    bulkConfirming,
+    selectedIds,
+    removeFromPlaylistId,
+    clearSelection,
+    router,
+  ]);
+
+  // Bulk-confirm auto-clears after 3s like the per-row confirm.
+  useEffect(() => {
+    if (!bulkConfirming) return;
+    const t = setTimeout(() => setBulkConfirming(false), 3000);
+    return () => clearTimeout(t);
+  }, [bulkConfirming]);
+
   // Global shortcuts:
   //   ⌘/Ctrl+E toggle edit, ⌘/Ctrl+S save, Esc cancel
   //   ↑/↓ navigate list (when not typing), Enter plays focused row
+  //   ⌘/Ctrl+A select all filtered, Esc clears selection
   useEffect(() => {
     function isTyping() {
       const el = document.activeElement as HTMLElement | null;
@@ -154,9 +251,25 @@ export function SongsLibrary({
         }
         return;
       }
-      if (e.key === "Escape" && editMode) {
+      // Esc clears selection first; only falls through to edit-cancel if
+      // there's nothing selected.
+      if (e.key === "Escape") {
+        if (selectedIds.size > 0) {
+          e.preventDefault();
+          clearSelection();
+          return;
+        }
+        if (editMode) {
+          e.preventDefault();
+          setEditMode(false);
+          return;
+        }
+      }
+      // ⌘/Ctrl+A selects all currently filtered songs.
+      if (cmd && (e.key === "a" || e.key === "A") && !editMode && !isTyping()) {
         e.preventDefault();
-        setEditMode(false);
+        setSelectedIds(new Set(filtered.map((s) => s.id)));
+        setAnchorIdx(filtered.length - 1);
         return;
       }
 
@@ -178,7 +291,7 @@ export function SongsLibrary({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [editMode, saveAll, filtered, focusedIdx, play]);
+  }, [editMode, saveAll, filtered, focusedIdx, play, selectedIds.size, clearSelection]);
 
   // ↓ in the search input → blur and jump focus to first result.
   function onSearchKey(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -253,6 +366,49 @@ export function SongsLibrary({
           )}
         </div>
       )}
+      {!editMode && selectedIds.size > 0 && (
+        <div className="px-8 mt-3 flex items-center gap-3 text-[10px] uppercase tracking-[0.2em]">
+          <span className="text-fg">
+            {selectedIds.size} selected
+          </span>
+          <button
+            onClick={bulkDelete}
+            disabled={bulkDeleting}
+            className={`border px-3 py-1 transition-colors disabled:opacity-40 ${
+              bulkConfirming
+                ? "border-accent text-accent"
+                : "border-border text-fg-muted hover:text-fg hover:border-fg-muted"
+            }`}
+          >
+            {bulkDeleting
+              ? removeFromPlaylistId
+                ? "removing…"
+                : "deleting…"
+              : bulkConfirming
+                ? removeFromPlaylistId
+                  ? `remove ${selectedIds.size}?`
+                  : `delete ${selectedIds.size}?`
+                : removeFromPlaylistId
+                  ? `remove ${selectedIds.size}`
+                  : `delete ${selectedIds.size}`}
+          </button>
+          <button
+            onClick={clearSelection}
+            className="text-fg-dim hover:text-fg"
+            title="Esc"
+          >
+            clear
+          </button>
+          <span className="normal-case tracking-normal text-fg-dim ml-2">
+            ⌘a all · shift-click range · ⌘-click toggle
+          </span>
+          {bulkErr && (
+            <span className="ml-3 normal-case tracking-normal text-accent">
+              {bulkErr}
+            </span>
+          )}
+        </div>
+      )}
       <SongList
         songs={filtered}
         editMode={editMode}
@@ -260,6 +416,8 @@ export function SongsLibrary({
         onDraftChange={onDraftChange}
         focusedIdx={focusedIdx}
         removeFromPlaylistId={removeFromPlaylistId}
+        selectedIds={selectedIds}
+        onSelectClick={onSelectClick}
       />
     </>
   );

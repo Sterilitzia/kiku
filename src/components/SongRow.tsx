@@ -20,6 +20,12 @@ type SongListProps = {
   onDraftChange?: (id: string, field: keyof Draft, value: string) => void;
   focusedIdx?: number;
   removeFromPlaylistId?: string;
+  selectedIds?: Set<string>;
+  onSelectClick?: (
+    index: number,
+    songId: string,
+    e: React.MouseEvent
+  ) => void;
 };
 
 export function SongList({
@@ -29,6 +35,8 @@ export function SongList({
   onDraftChange,
   focusedIdx = -1,
   removeFromPlaylistId,
+  selectedIds,
+  onSelectClick,
 }: SongListProps) {
   const { play, current, isPlaying } = usePlayer();
 
@@ -72,6 +80,8 @@ export function SongList({
               onDraftChange={onDraftChange}
               focused={i === focusedIdx}
               removeFromPlaylistId={removeFromPlaylistId}
+              selected={selectedIds?.has(s.id) ?? false}
+              onSelectClick={onSelectClick}
             />
           );
         })}
@@ -91,6 +101,8 @@ function Row({
   onDraftChange,
   focused,
   removeFromPlaylistId,
+  selected,
+  onSelectClick,
 }: {
   index: number;
   song: Song;
@@ -102,6 +114,12 @@ function Row({
   onDraftChange?: (id: string, field: keyof Draft, value: string) => void;
   focused: boolean;
   removeFromPlaylistId?: string;
+  selected: boolean;
+  onSelectClick?: (
+    index: number,
+    songId: string,
+    e: React.MouseEvent
+  ) => void;
 }) {
   const router = useRouter();
   const [confirming, setConfirming] = useState(false);
@@ -232,16 +250,29 @@ function Row({
     <>
       <li
         data-row-idx={index}
+        onClick={(e) => {
+          // Cmd/Ctrl/Shift click → selection. Plain clicks fall through so
+          // the play button and other inner buttons keep working unchanged.
+          if (e.metaKey || e.ctrlKey || e.shiftKey) {
+            e.preventDefault();
+            onSelectClick?.(index, song.id, e);
+          }
+        }}
+        aria-selected={selected}
         className={`group ${grid} text-sm border-l-2 ${
-          focused
-            ? "border-accent bg-surface/80"
-            : active
-              ? "border-transparent bg-surface"
-              : "border-transparent hover:bg-surface/60"
+          selected
+            ? "border-fg bg-surface-2"
+            : focused
+              ? "border-accent bg-surface/80"
+              : active
+                ? "border-transparent bg-surface"
+                : "border-transparent hover:bg-surface/60"
         }`}
       >
         <span className="relative inline-flex items-center justify-start h-4">
-          {active ? (
+          {selected ? (
+            <span className="text-fg text-xs leading-none">✓</span>
+          ) : active ? (
             <span
               className={`text-[#ff6b6b] text-xs leading-none ${
                 isPlaying ? "animate-pulse" : ""

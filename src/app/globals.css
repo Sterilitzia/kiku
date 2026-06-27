@@ -11,9 +11,9 @@
   --color-fg-dim: #948e88;
   --color-accent: #ff5a1f;
 
-  --font-mono: var(--font-jb-mono), ui-monospace, SFMono-Regular, Menlo,
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo,
     Monaco, "Courier New", monospace;
-  --font-display: var(--font-jb-mono), ui-monospace, monospace;
+  --font-display: "JetBrains Mono Variable", ui-monospace, monospace;
 }
 
 html.light {

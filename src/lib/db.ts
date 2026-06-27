@@ -100,6 +100,24 @@ export function deleteSong(id: string) {
   getDb().prepare(`DELETE FROM songs WHERE id = ?`).run(id);
 }
 
+// Bulk delete — returns the songs that were actually removed so the caller
+// can tear down their R2 objects. Runs the deletes in a single transaction.
+export function deleteSongs(ids: string[]): Song[] {
+  if (ids.length === 0) return [];
+  const db = getDb();
+  const placeholders = ids.map(() => "?").join(",");
+  const songs = db
+    .prepare(`SELECT * FROM songs WHERE id IN (${placeholders})`)
+    .all(...ids) as Song[];
+  if (songs.length === 0) return [];
+  const stmt = db.prepare(`DELETE FROM songs WHERE id = ?`);
+  const tx = db.transaction(() => {
+    for (const s of songs) stmt.run(s.id);
+  });
+  tx();
+  return songs;
+}
+
 export function updateSong(
   id: string,
   fields: {

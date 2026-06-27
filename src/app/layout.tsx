@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
-import { JetBrains_Mono } from "next/font/google";
+// Self-hosted JetBrains Mono Variable — no Google Fonts dependency at
+// build or runtime. Covers all weights (400–800) via the single variable file.
+import "@fontsource-variable/jetbrains-mono";
 import "./globals.css";
 import { Shell } from "@/components/Shell";
 import { LibraryStats } from "@/components/LibraryStats";
@@ -7,12 +9,6 @@ import { Notifications } from "@/components/Notifications";
 import { PlayerProvider } from "@/lib/player-context";
 import { ThemeProvider, themeBootScript } from "@/lib/theme-context";
 import { NotificationProvider } from "@/lib/notifications-context";
-
-const jbMono = JetBrains_Mono({
-  variable: "--font-jb-mono",
-  subsets: ["latin"],
-  weight: ["400", "500", "700", "800"],
-});
 
 export const metadata: Metadata = {
   title: "kiku",
@@ -23,11 +19,7 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html
-      lang="en"
-      className={`${jbMono.variable} h-full antialiased`}
-      suppressHydrationWarning
-    >
+    <html lang="en" className="h-full antialiased" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
       </head>
