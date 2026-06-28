@@ -380,14 +380,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         prev();
         return;
       }
-      // Volume — Cmd/Ctrl + (+ or =) and Cmd/Ctrl + (- or _).
-      // 5% steps so it doesn't feel jumpy.
-      if (mod && (e.key === "+" || e.key === "=")) {
+      // Volume — Ctrl + (+ or =) and Ctrl + (- or _). Ctrl-only (not Cmd) so
+      // Cmd +/- stays free for browser zoom. 5% steps so it isn't jumpy.
+      if (e.ctrlKey && !e.metaKey && (e.key === "+" || e.key === "=")) {
         e.preventDefault();
         setVolume((v) => Math.min(1, Math.round((v + 0.05) * 100) / 100));
         return;
       }
-      if (mod && (e.key === "-" || e.key === "_")) {
+      if (e.ctrlKey && !e.metaKey && (e.key === "-" || e.key === "_")) {
         e.preventDefault();
         setVolume((v) => Math.max(0, Math.round((v - 0.05) * 100) / 100));
         return;
