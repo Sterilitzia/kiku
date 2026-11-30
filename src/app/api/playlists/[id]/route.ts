@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getPlaylist, updatePlaylist, deletePlaylist } from "@/lib/db";
-import { deleteObject } from "@/lib/r2";
+import { deleteObject } from "@/lib/storage";
 
 export const runtime = "nodejs";
 

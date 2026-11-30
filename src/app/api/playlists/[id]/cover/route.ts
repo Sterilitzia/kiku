@@ -1,15 +1,10 @@
 import { NextResponse } from "next/server";
 import { getPlaylist, updatePlaylist } from "@/lib/db";
-import {
-  putObject,
-  deleteObject,
-  getObjectCached,
-  invalidateObjectCache,
-} from "@/lib/r2";
+import { putObject, deleteObject, getObjectCached } from "@/lib/storage";
 
 export const runtime = "nodejs";
 
-const MAX_BYTES = 8 * 1024 * 1024; // 8 MB cap for a cover
+const MAX_BYTES = 8 * 1024 * 1024;
 
 export async function GET(
   _req: Request,
@@ -68,8 +63,6 @@ export async function POST(
   const key = `playlists/${id}/cover`;
   await putObject(key, buf, file.type);
   updatePlaylist(id, { cover_key: key });
-  // Drop the server-side bytes; next GET will fetch the new image.
-  invalidateObjectCache(key);
   return new NextResponse(null, { status: 204 });
 }
 

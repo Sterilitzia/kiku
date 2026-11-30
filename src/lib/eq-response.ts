@@ -6,20 +6,19 @@
 
 const FS = 44100;
 
-export function peakingDb(
+function peakingDb(
   freq: number,
   centerFreq: number,
   gainDb: number,
   Q: number
 ): number {
-  if (gainDb === 0) return 0; // unity → no contribution
+  if (gainDb === 0) return 0;
 
   const A = Math.pow(10, gainDb / 40); // sqrt(10^(dB/20))
   const omega0 = (2 * Math.PI * centerFreq) / FS;
   const alpha = Math.sin(omega0) / (2 * Q);
   const cosOmega0 = Math.cos(omega0);
 
-  // Unnormalized coefficients
   let b0 = 1 + alpha * A;
   let b1 = -2 * cosOmega0;
   let b2 = 1 - alpha * A;
@@ -27,7 +26,6 @@ export function peakingDb(
   let a1 = -2 * cosOmega0;
   let a2 = 1 - alpha / A;
 
-  // Normalize by a0
   b0 /= a0;
   b1 /= a0;
   b2 /= a0;

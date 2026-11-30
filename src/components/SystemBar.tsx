@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from "react";
 
-// Page-header status strip — wall clock + actual R2 bucket usage against
-// Cloudflare's 10 GB free tier. Storage usage is fetched from /api/storage
-// (server caches it for 5 min) so navigation doesn't hammer the bucket.
 const GB = 1024 * 1024 * 1024;
-const QUOTA_GB = 10;
+
+type Usage = {
+  backend: "local" | "r2";
+  usedBytes: number;
+  capacityBytes: number | null;
+};
 
 function fmtClock(d: Date) {
   const h = d.getHours().toString().padStart(2, "0");
@@ -16,7 +18,7 @@ function fmtClock(d: Date) {
 
 export function SystemBar() {
   const [time, setTime] = useState<string>("");
-  const [usedBytes, setUsedBytes] = useState<number | null>(null);
+  const [usage, setUsage] = useState<Usage | null>(null);
 
   useEffect(() => {
     function update() {
@@ -41,9 +43,8 @@ export function SystemBar() {
     let cancelled = false;
     fetch("/api/storage")
       .then((r) => (r.ok ? r.json() : null))
-      .then((data: { usedBytes: number } | null) => {
-        if (cancelled || !data) return;
-        setUsedBytes(data.usedBytes);
+      .then((data: Usage | null) => {
+        if (!cancelled && data) setUsage(data);
       })
       .catch(() => {});
     return () => {
@@ -51,14 +52,17 @@ export function SystemBar() {
     };
   }, []);
 
-  const usedGB = usedBytes !== null ? usedBytes / GB : null;
+  const usedGB = usage ? usage.usedBytes / GB : null;
+  const capacityGB = usage?.capacityBytes ? usage.capacityBytes / GB : null;
   const pct =
-    usedGB !== null ? Math.min(100, (usedGB / QUOTA_GB) * 100) : 0;
+    usedGB !== null && capacityGB
+      ? Math.min(100, (usedGB / capacityGB) * 100)
+      : 0;
 
   return (
     <div className="flex items-center gap-3 text-[10px] uppercase tracking-[0.2em] text-fg-dim font-mono">
       <span className="flex items-center gap-2">
-        <span aria-hidden="true">r2</span>
+        <span aria-hidden="true">{usage?.backend === "r2" ? "r2" : "disk"}</span>
         <span className="relative w-12 h-2 bg-surface border border-border overflow-hidden">
           <span
             className="absolute inset-y-0 left-0 bg-accent/70 transition-[width] duration-500"
@@ -66,7 +70,8 @@ export function SystemBar() {
           />
         </span>
         <span className="tabular-nums normal-case tracking-normal">
-          {usedGB !== null ? usedGB.toFixed(2) : "—.—"} / {QUOTA_GB.toFixed(1)} gb
+          {usedGB !== null ? usedGB.toFixed(2) : "-.--"}
+          {capacityGB !== null && ` / ${capacityGB.toFixed(1)}`} gb
         </span>
       </span>
       <span aria-hidden="true">·</span>

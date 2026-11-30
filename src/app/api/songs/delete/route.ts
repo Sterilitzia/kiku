@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { deleteSongs } from "@/lib/db";
-import { deleteObject } from "@/lib/r2";
+import { deleteObject } from "@/lib/storage";
+import { invalidateDitherCache } from "@/lib/dither";
 
 export const runtime = "nodejs";
 
-// Bulk delete: { ids: string[] } → drop the SQLite rows in one tx, then
-// tear down the R2 objects (audio + cover for each). R2 errors are swallowed
-// so a single bad object doesn't poison the whole batch.
+// { ids: string[] }: drop the rows in one transaction, then delete each
+// song's audio and cover. Storage errors are swallowed so one bad object
+// doesn't fail the whole batch.
 export async function POST(req: Request) {
   let body: { ids?: unknown };
   try {
@@ -32,6 +33,7 @@ export async function POST(req: Request) {
       ];
       if (s.cover_url) {
         ops.push(deleteObject(`covers/${s.id}`).catch(() => {}));
+        invalidateDitherCache(s.id);
       }
       return ops;
     })

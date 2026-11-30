@@ -1,7 +1,7 @@
 import "server-only";
 import type { Song } from "./types";
 
-export type LrcLine = { time: number; text: string };
+type LrcLine = { time: number; text: string };
 
 // [mm:ss.xx] text  or  [mm:ss.xxx] text  — multiple stamps per line allowed.
 export function parseLRC(lrc: string): LrcLine[] {

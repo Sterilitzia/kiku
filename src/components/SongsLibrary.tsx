@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { SongList } from "./SongRow";
 import { usePlayer } from "@/lib/player-context";
@@ -26,7 +26,6 @@ export function SongsLibrary({
   const [bulkConfirming, setBulkConfirming] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [bulkErr, setBulkErr] = useState<string | null>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
 
   const filtered = useMemo(() => {
     const term = q.trim().toLowerCase();
@@ -40,13 +39,11 @@ export function SongsLibrary({
   }, [songs, q]);
 
   // Keep focused index inside the filtered range as the list changes.
-  useEffect(() => {
-    if (focusedIdx >= filtered.length) {
-      setFocusedIdx(filtered.length - 1);
-    }
-  }, [filtered.length, focusedIdx]);
+  // Adjusting state during render (not in an effect) avoids a stale frame.
+  if (focusedIdx >= filtered.length) {
+    setFocusedIdx(filtered.length - 1);
+  }
 
-  // Auto-scroll the focused row into view.
   useEffect(() => {
     if (focusedIdx < 0) return;
     const el = document.querySelector(
@@ -55,24 +52,25 @@ export function SongsLibrary({
     el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [focusedIdx]);
 
-  // Seed drafts when entering edit mode; clear when leaving.
-  useEffect(() => {
-    if (editMode) {
-      const m = new Map<string, Draft>();
-      for (const s of filtered) {
-        m.set(s.id, {
-          title: s.title,
-          artist: s.artist ?? "",
-          album: s.album ?? "",
-        });
-      }
-      setDrafts(m);
-    } else {
-      setDrafts(new Map());
-      setSaveErr(null);
+  // Seed drafts from the visible songs when entering edit mode.
+  const enterEditMode = useCallback(() => {
+    const m = new Map<string, Draft>();
+    for (const s of filtered) {
+      m.set(s.id, {
+        title: s.title,
+        artist: s.artist ?? "",
+        album: s.album ?? "",
+      });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editMode]);
+    setDrafts(m);
+    setEditMode(true);
+  }, [filtered]);
+
+  const exitEditMode = useCallback(() => {
+    setEditMode(false);
+    setDrafts(new Map());
+    setSaveErr(null);
+  }, []);
 
   const onDraftChange = useCallback(
     (id: string, field: keyof Draft, value: string) => {
@@ -124,14 +122,14 @@ export function SongsLibrary({
         setSaveErr(`${failed} update${failed === 1 ? "" : "s"} failed`);
       } else {
         router.refresh();
-        setEditMode(false);
+        exitEditMode();
       }
     } catch (e) {
       setSaveErr(e instanceof Error ? e.message : "save failed");
     } finally {
       setSaving(false);
     }
-  }, [drafts, songs, router, saving]);
+  }, [drafts, songs, router, saving, exitEditMode]);
 
   // Cmd/Ctrl click toggles a song; Shift click extends the range from the
   // last anchor. Anchor moves to whichever song was clicked last.
@@ -179,8 +177,7 @@ export function SongsLibrary({
     try {
       let res: Response;
       if (removeFromPlaylistId) {
-        // Playlist context — no bulk-remove endpoint yet, loop the existing
-        // per-song one. Sequential is fine for personal-use sizes.
+        // No bulk-remove endpoint for playlists; loop the per-song one.
         const failures: string[] = [];
         for (const id of ids) {
           const r = await fetch(
@@ -241,7 +238,8 @@ export function SongsLibrary({
       const cmd = e.metaKey || e.ctrlKey;
       if (cmd && (e.key === "e" || e.key === "E")) {
         e.preventDefault();
-        setEditMode((m) => !m);
+        if (editMode) exitEditMode();
+        else enterEditMode();
         return;
       }
       if (cmd && (e.key === "s" || e.key === "S")) {
@@ -261,11 +259,10 @@ export function SongsLibrary({
         }
         if (editMode) {
           e.preventDefault();
-          setEditMode(false);
+          exitEditMode();
           return;
         }
       }
-      // ⌘/Ctrl+A selects all currently filtered songs.
       if (cmd && (e.key === "a" || e.key === "A") && !editMode && !isTyping()) {
         e.preventDefault();
         setSelectedIds(new Set(filtered.map((s) => s.id)));
@@ -273,7 +270,6 @@ export function SongsLibrary({
         return;
       }
 
-      // List navigation — skip while typing or in edit mode.
       if (editMode || isTyping()) return;
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -291,7 +287,17 @@ export function SongsLibrary({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [editMode, saveAll, filtered, focusedIdx, play, selectedIds.size, clearSelection]);
+  }, [
+    editMode,
+    enterEditMode,
+    exitEditMode,
+    saveAll,
+    filtered,
+    focusedIdx,
+    play,
+    selectedIds.size,
+    clearSelection,
+  ]);
 
   // ↓ in the search input → blur and jump focus to first result.
   function onSearchKey(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -306,7 +312,6 @@ export function SongsLibrary({
     <>
       <div className="px-8 mt-6 flex items-center gap-3">
         <input
-          ref={searchRef}
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={onSearchKey}
@@ -325,7 +330,7 @@ export function SongsLibrary({
         )}
         {!editMode ? (
           <button
-            onClick={() => setEditMode(true)}
+            onClick={enterEditMode}
             className="text-[10px] uppercase tracking-[0.2em] text-fg-muted hover:text-fg border border-border px-3 py-2"
             title="⌘E"
           >
@@ -342,7 +347,7 @@ export function SongsLibrary({
               {saving ? "saving…" : "save"}
             </button>
             <button
-              onClick={() => setEditMode(false)}
+              onClick={exitEditMode}
               className="text-[10px] uppercase tracking-[0.2em] text-fg-muted hover:text-fg border border-border px-3 py-2"
               title="Esc"
             >

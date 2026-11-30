@@ -22,6 +22,7 @@ export function RightPlayer() {
     volume,
     loopMode,
     shuffle,
+    loadError,
     toggle,
     next,
     prev,
@@ -29,6 +30,7 @@ export function RightPlayer() {
     setVol,
     cycleLoop,
     toggleShuffle,
+    retry,
   } = usePlayer();
 
 
@@ -125,6 +127,20 @@ export function RightPlayer() {
           )}
         </button>
       </div>
+
+      {loadError && (
+        <div className="mt-4 border border-accent px-3 py-2">
+          <div className="text-[10px] text-accent leading-relaxed">
+            {loadError}
+          </div>
+          <button
+            onClick={retry}
+            className="mt-2 text-[10px] uppercase tracking-[0.2em] text-accent border border-accent px-3 py-1 hover:bg-accent hover:text-base transition-colors"
+          >
+            retry
+          </button>
+        </div>
+      )}
 
       <div className="mt-8 flex items-center gap-3">
         <span className="text-[10px] text-fg-dim w-8">vol</span>

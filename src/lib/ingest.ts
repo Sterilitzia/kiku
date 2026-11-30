@@ -1,5 +1,12 @@
 import "server-only";
 import { readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+import { putObject, primeObjectCache } from "./storage";
+import { readAudioMeta } from "./metadata";
+import { insertSong, updateSong } from "./db";
+import { lookupSong } from "./itunes";
+import type { Song } from "./types";
 
 const THUMB_CANDIDATES: Array<{ ext: string; mime: string }> = [
   { ext: "jpg", mime: "image/jpeg" },
@@ -16,7 +23,8 @@ export async function findThumbnailOnDisk(
   const stem = audioPath.replace(/\.[^.]+$/, "");
   for (const { ext, mime } of THUMB_CANDIDATES) {
     try {
-      const buf = await readFile(`${stem}.${ext}`);
+      // Runtime temp path from yt-dlp; tell the file tracer not to follow it.
+      const buf = await readFile(/*turbopackIgnore: true*/ `${stem}.${ext}`);
       if (buf.byteLength > 0) return { data: buf, mime };
     } catch {}
   }
@@ -37,18 +45,11 @@ export async function fetchCoverFromUrl(
     return null;
   }
 }
-import { randomUUID } from "node:crypto";
-import path from "node:path";
-import { putObject, primeObjectCache } from "./r2";
-import { readAudioMeta } from "./metadata";
-import { insertSong, updateSong } from "./db";
-import { lookupSong } from "./itunes";
-import type { Song } from "./types";
 
-export type AudioFormat = { ext: string; mime: string };
+type AudioFormat = { ext: string; mime: string };
 
-export const FMT_MP3: AudioFormat = { ext: "mp3", mime: "audio/mpeg" };
-export const FMT_M4A: AudioFormat = { ext: "m4a", mime: "audio/mp4" };
+const FMT_MP3: AudioFormat = { ext: "mp3", mime: "audio/mpeg" };
+const FMT_M4A: AudioFormat = { ext: "m4a", mime: "audio/mp4" };
 
 const EXT_TO_FORMAT: Record<string, AudioFormat> = {
   mp3: FMT_MP3,
@@ -62,6 +63,15 @@ const EXT_TO_FORMAT: Record<string, AudioFormat> = {
 export function formatFromPath(p: string): AudioFormat {
   const ext = path.extname(p).slice(1).toLowerCase();
   return EXT_TO_FORMAT[ext] ?? FMT_MP3;
+}
+
+// Prefers the URL's file extension, then the server's Content-Type.
+export function formatFromUrl(url: string, contentType: string | null): AudioFormat {
+  const ext = path.extname(new URL(url).pathname).slice(1).toLowerCase();
+  if (EXT_TO_FORMAT[ext]) return EXT_TO_FORMAT[ext];
+  const mime = contentType?.split(";")[0].trim().toLowerCase();
+  if (mime === "audio/x-m4a") return FMT_M4A;
+  return Object.values(EXT_TO_FORMAT).find((f) => f.mime === mime) ?? FMT_MP3;
 }
 
 type ProcessOpts = {
@@ -85,8 +95,8 @@ export async function processAudioBuffer(opts: ProcessOpts): Promise<Song> {
   const id = randomUUID();
   const storage_key = `songs/${id}.${opts.format.ext}`;
 
-  // Audio + cover upload in parallel. Prime the in-memory cover cache before
-  // awaiting so the first /api/cover/[id] hit doesn't round-trip to R2.
+  // Prime the in-memory cover cache before awaiting so the first
+  // /api/cover/[id] hit doesn't wait on storage.
   const uploads: Promise<unknown>[] = [
     putObject(storage_key, opts.buf, opts.format.mime),
   ];
@@ -176,13 +186,3 @@ async function enrichSongInBackground(args: EnrichArgs): Promise<void> {
   }
 }
 
-// Back-compat shim — callers still using the old name keep working.
-export async function processMp3Buffer(opts: {
-  buf: Buffer;
-  source: "url" | "youtube";
-  source_url: string;
-  overrideAlbum?: string;
-  fallbackTitle?: string;
-}): Promise<Song> {
-  return processAudioBuffer({ ...opts, format: FMT_MP3 });
-}

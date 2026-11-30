@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-// Self-hosted JetBrains Mono Variable — no Google Fonts dependency at
-// build or runtime. Covers all weights (400–800) via the single variable file.
+// Self-hosted JetBrains Mono (variable, weights 400-800): no Google Fonts
+// request at build or runtime.
 import "@fontsource-variable/jetbrains-mono";
 import "./globals.css";
 import { Shell } from "@/components/Shell";

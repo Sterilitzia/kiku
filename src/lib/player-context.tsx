@@ -9,8 +9,9 @@ import {
   useState,
 } from "react";
 import type { Song } from "./types";
+import { usePersistedState } from "./persisted-state";
 
-export type LoopMode = "off" | "all" | "one";
+type LoopMode = "off" | "all" | "one";
 
 export const EQ_BANDS = [
   { freq: 60, q: 1.0, label: "60" },
@@ -22,6 +23,32 @@ export const EQ_BANDS = [
 
 const FLAT_GAINS = EQ_BANDS.map(() => 0);
 
+type EqState = { gains: number[]; enabled: boolean };
+
+function decodeEq(raw: string | null): EqState {
+  const state: EqState = { gains: [...FLAT_GAINS], enabled: true };
+  if (!raw) return state;
+  try {
+    const parsed = JSON.parse(raw) as { gains?: unknown; enabled?: unknown };
+    if (
+      Array.isArray(parsed.gains) &&
+      parsed.gains.length === EQ_BANDS.length &&
+      parsed.gains.every((g) => typeof g === "number")
+    ) {
+      state.gains = parsed.gains;
+    }
+    if (typeof parsed.enabled === "boolean") state.enabled = parsed.enabled;
+  } catch {}
+  return state;
+}
+const encodeEq = (eq: EqState) => JSON.stringify(eq);
+
+const decodeLoop = (raw: string | null): LoopMode =>
+  raw === "all" || raw === "one" ? raw : "off";
+
+const decodeShuffle = (raw: string | null) => raw === "1";
+const encodeShuffle = (s: boolean) => (s ? "1" : "0");
+
 type Ctx = {
   current: Song | null;
   isPlaying: boolean;
@@ -31,7 +58,9 @@ type Ctx = {
   queue: Song[];
   loopMode: LoopMode;
   shuffle: boolean;
+  loadError: string | null;
   play: (song: Song, queue?: Song[]) => void;
+  retry: () => void;
   toggle: () => void;
   next: () => void;
   prev: () => void;
@@ -48,7 +77,6 @@ type Ctx = {
   setBandGain: (index: number, gain: number) => void;
   toggleEQ: () => void;
   resetEQ: () => void;
-  audioRef: React.RefObject<HTMLAudioElement | null>;
   analyserRef: React.RefObject<AnalyserNode | null>;
 };
 
@@ -67,8 +95,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const filtersRef = useRef<BiquadFilterNode[]>([]);
   const corsDisabledRef = useRef(false);
 
-  const [bandGains, setBandGains] = useState<number[]>(() => [...FLAT_GAINS]);
-  const [eqEnabled, setEqEnabled] = useState(true);
+  const [eq, setEq] = usePersistedState("kiku-eq", decodeEq, encodeEq);
+  const { gains: bandGains, enabled: eqEnabled } = eq;
   // Stable refs so setupAnalyser can read latest values without re-binding.
   const bandGainsRef = useRef(bandGains);
   const eqEnabledRef = useRef(eqEnabled);
@@ -79,37 +107,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     eqEnabledRef.current = eqEnabled;
   }, [eqEnabled]);
 
-  // Hydrate EQ from localStorage
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem("kiku-eq");
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as {
-        gains?: number[];
-        enabled?: boolean;
-      };
-      if (
-        Array.isArray(parsed.gains) &&
-        parsed.gains.length === EQ_BANDS.length &&
-        parsed.gains.every((g) => typeof g === "number")
-      ) {
-        setBandGains(parsed.gains);
-      }
-      if (typeof parsed.enabled === "boolean") setEqEnabled(parsed.enabled);
-    } catch {}
-  }, []);
-
-  // Persist EQ to localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        "kiku-eq",
-        JSON.stringify({ gains: bandGains, enabled: eqEnabled })
-      );
-    } catch {}
-  }, [bandGains, eqEnabled]);
-
-  // Apply EQ state to filter chain (smooth-ramps via setValueAtTime)
   useEffect(() => {
     const filters = filtersRef.current;
     if (filters.length === 0) return;
@@ -126,28 +123,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(0.8);
-  const [loopMode, setLoopMode] = useState<LoopMode>("off");
-  const [shuffle, setShuffle] = useState(false);
-
-  // Hydrate persisted prefs
-  useEffect(() => {
-    try {
-      const l = localStorage.getItem("kiku-loop");
-      if (l === "off" || l === "all" || l === "one") setLoopMode(l);
-      const s = localStorage.getItem("kiku-shuffle");
-      if (s === "1") setShuffle(true);
-    } catch {}
-  }, []);
-  useEffect(() => {
-    try {
-      localStorage.setItem("kiku-loop", loopMode);
-    } catch {}
-  }, [loopMode]);
-  useEffect(() => {
-    try {
-      localStorage.setItem("kiku-shuffle", shuffle ? "1" : "0");
-    } catch {}
-  }, [shuffle]);
+  const [loopMode, setLoopMode] = usePersistedState(
+    "kiku-loop",
+    decodeLoop,
+    String
+  );
+  const [shuffle, setShuffle] = usePersistedState(
+    "kiku-shuffle",
+    decodeShuffle,
+    encodeShuffle
+  );
 
   useEffect(() => {
     if (audioRef.current) audioRef.current.volume = volume;
@@ -178,7 +163,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const ctx = new Ctx();
       const src = ctx.createMediaElementSource(el);
 
-      // Build the EQ filter chain — one peaking BiquadFilter per band.
       const filters = EQ_BANDS.map(({ freq, q }, i) => {
         const f = ctx.createBiquadFilter();
         f.type = "peaking";
@@ -209,11 +193,32 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Stall watchdog: armed whenever playback is requested, disarmed by
+  // "playing" or "pause". If audio still hasn't started after 8s, surface an
+  // error instead of sitting at 0:00 forever.
+  const stallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const disarmStallWatchdog = useCallback(() => {
+    if (stallTimerRef.current) clearTimeout(stallTimerRef.current);
+    stallTimerRef.current = null;
+  }, []);
+  const armStallWatchdog = useCallback(() => {
+    if (stallTimerRef.current) clearTimeout(stallTimerRef.current);
+    stallTimerRef.current = setTimeout(() => {
+      const el = audioRef.current;
+      if (el && !el.paused && el.readyState >= 3) return;
+      setLoadError(
+        "can't load audio — the network may be blocking it. check vpn/proxy, then retry."
+      );
+    }, 8000);
+  }, []);
+
   const play = useCallback(
     (song: Song, q?: Song[]) => {
       setCurrent(song);
       if (q) setQueue(q);
-      setPlaying(true);
+      setLoadError(null);
       queueMicrotask(() => {
         const el = audioRef.current;
         if (!el) return;
@@ -222,11 +227,23 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           audioCtxRef.current.resume().catch(() => {});
         }
         el.src = `/api/stream/${song.id}`;
-        el.play().catch(() => setPlaying(false));
+        armStallWatchdog();
+        el.play().catch(() => {});
       });
     },
-    [setupAnalyser]
+    [setupAnalyser, armStallWatchdog]
   );
+
+  const retry = useCallback(() => {
+    const el = audioRef.current;
+    if (!el || !current) return;
+    setLoadError(null);
+    // Cache-bust the redirect so a poisoned cached 302 can't repeat itself.
+    el.src = `/api/stream/${current.id}?r=${Date.now()}`;
+    el.load();
+    armStallWatchdog();
+    el.play().catch(() => {});
+  }, [current, armStallWatchdog]);
 
   const toggle = useCallback(() => {
     const el = audioRef.current;
@@ -236,12 +253,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       audioCtxRef.current.resume().catch(() => {});
     }
     if (el.paused) {
-      el.play().then(() => setPlaying(true)).catch(() => {});
+      armStallWatchdog();
+      el.play().catch(() => {});
     } else {
+      disarmStallWatchdog();
       el.pause();
-      setPlaying(false);
     }
-  }, [current, setupAnalyser]);
+  }, [current, setupAnalyser, armStallWatchdog, disarmStallWatchdog]);
 
   const next = useCallback(() => {
     if (!current || queue.length === 0) return;
@@ -280,9 +298,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const cycleLoop = useCallback(() => {
     setLoopMode((m) => (m === "off" ? "all" : m === "all" ? "one" : "off"));
-  }, []);
+  }, [setLoopMode]);
 
-  const toggleShuffle = useCallback(() => setShuffle((s) => !s), []);
+  const toggleShuffle = useCallback(
+    () => setShuffle((s) => !s),
+    [setShuffle]
+  );
 
   const addToQueue = useCallback((song: Song) => {
     setQueue((prev) => {
@@ -321,17 +342,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     });
   }, [current]);
 
-  const setBandGain = useCallback((index: number, gain: number) => {
-    setBandGains((prev) => {
-      if (index < 0 || index >= prev.length) return prev;
-      const next = prev.slice();
-      next[index] = gain;
-      return next;
-    });
-  }, []);
+  const setBandGain = useCallback(
+    (index: number, gain: number) => {
+      setEq((prev) => {
+        if (index < 0 || index >= prev.gains.length) return prev;
+        const gains = prev.gains.slice();
+        gains[index] = gain;
+        return { ...prev, gains };
+      });
+    },
+    [setEq]
+  );
 
-  const toggleEQ = useCallback(() => setEqEnabled((e) => !e), []);
-  const resetEQ = useCallback(() => setBandGains([...FLAT_GAINS]), []);
+  const toggleEQ = useCallback(
+    () => setEq((prev) => ({ ...prev, enabled: !prev.enabled })),
+    [setEq]
+  );
+  const resetEQ = useCallback(
+    () => setEq((prev) => ({ ...prev, gains: [...FLAT_GAINS] })),
+    [setEq]
+  );
 
   // Global keyboard shortcuts
   //   space         → play/pause (when not typing)
@@ -429,8 +459,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const onAudioError = useCallback(() => {
     const el = audioRef.current;
-    if (!el || corsDisabledRef.current) return;
-    if (el.crossOrigin === "anonymous") {
+    if (!el) return;
+    // First failure: retry once without CORS (drops analyser, keeps audio).
+    if (!corsDisabledRef.current && el.crossOrigin === "anonymous") {
       corsDisabledRef.current = true;
       el.crossOrigin = null;
       console.warn(
@@ -439,10 +470,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       );
       if (current) {
         el.src = `/api/stream/${current.id}`;
-        el.play().catch(() => setPlaying(false));
+        armStallWatchdog();
+        el.play().catch(() => {});
       }
+      return;
     }
-  }, [current]);
+    // Second failure (CORS fallback also failed): tell the user.
+    setLoadError(
+      "audio failed to load — check your network/proxy, then hit retry."
+    );
+  }, [current, armStallWatchdog]);
 
   return (
     <PlayerCtx.Provider
@@ -455,7 +492,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         queue,
         loopMode,
         shuffle,
+        loadError,
         play,
+        retry,
         toggle,
         next,
         prev,
@@ -472,7 +511,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setBandGain,
         toggleEQ,
         resetEQ,
-        audioRef,
         analyserRef,
       }}
     >
@@ -482,7 +520,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
         onDurationChange={(e) => setDuration(e.currentTarget.duration || 0)}
         onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
+        onPause={() => {
+          disarmStallWatchdog();
+          setPlaying(false);
+        }}
+        onPlaying={() => {
+          // Audio is audible: disarm the watchdog and clear any error.
+          disarmStallWatchdog();
+          setLoadError(null);
+          setPlaying(true);
+        }}
         onEnded={() => next()}
         onError={onAudioError}
         className="hidden"

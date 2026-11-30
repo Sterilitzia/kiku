@@ -1,19 +1,19 @@
 import { NextResponse } from "next/server";
-import { processAudioBuffer, FMT_MP3 } from "@/lib/ingest";
+import { processAudioBuffer, formatFromUrl } from "@/lib/ingest";
 
 export const runtime = "nodejs";
 
 const MAX_BYTES = 100 * 1024 * 1024;
 
 export async function POST(req: Request) {
-  let url: string;
+  let url: unknown;
   try {
     ({ url } = await req.json());
   } catch {
     return new NextResponse("bad json", { status: 400 });
   }
-  if (!url || typeof url !== "string") {
-    return new NextResponse("missing url", { status: 400 });
+  if (!url || typeof url !== "string" || !URL.canParse(url)) {
+    return new NextResponse("missing or invalid url", { status: 400 });
   }
 
   let res: Response;
@@ -36,14 +36,20 @@ export async function POST(req: Request) {
     return new NextResponse("file too large", { status: 413 });
   }
 
-  const fallbackTitle = decodeURIComponent(
-    url.split("/").pop()?.replace(/\.mp3$/i, "") ?? "untitled"
+  const stem = (new URL(url).pathname.split("/").pop() ?? "").replace(
+    /\.[a-z0-9]+$/i,
+    ""
   );
+  let fallbackTitle = stem;
+  try {
+    fallbackTitle = decodeURIComponent(stem);
+  } catch {}
+  fallbackTitle ||= "untitled";
 
   try {
     const song = await processAudioBuffer({
       buf,
-      format: FMT_MP3,
+      format: formatFromUrl(url, res.headers.get("content-type")),
       source: "url",
       source_url: url,
       fallbackTitle,

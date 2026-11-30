@@ -1,70 +1,85 @@
 # kiku
 
-Personal locally-hosted music player. MP3s live on Cloudflare R2, library DB
-(SQLite) lives on disk, UI is Next.js.
+A self-hosted music player for one person, running on your own machine.
+Add songs from YouTube or a direct audio link, and kiku keeps them in a local library with album art, lyrics and playlists.
 
-## Stack
+## Features
 
-- Next.js 16 (App Router, Turbopack) + React 19 + TypeScript
-- Tailwind v4 (CSS-first tokens in `src/app/globals.css`)
-- `better-sqlite3` for the local library DB (`.data/kiku.db`)
-- `@aws-sdk/client-s3` pointed at Cloudflare R2 for object storage
-- `music-metadata` for ID3 tag + embedded cover extraction
-- `yt-dlp` + `ffmpeg` (Homebrew) for the YouTube ingest path
+- Songs, albums, playlists and liked songs.
+- Search YouTube from inside the app (`⌘/Ctrl + F`) and add a single song or a whole album.
+- Add a song from any direct audio URL (mp3, m4a, ogg, ...).
+- Album art and metadata from the file itself, filled in from MusicBrainz and iTunes when missing.
+- Synced lyrics from [LRCLIB](https://lrclib.net).
+- Five-band equalizer, queue, shuffle and repeat.
+- Light and dark themes, keyboard-first controls (see settings → controls → view).
 
-## First-time setup
+## Requirements
 
-1. **Cloudflare R2 bucket**
+- [Node.js](https://nodejs.org) 20.9 or newer.
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg](https://ffmpeg.org) on your `PATH`, for adding music from YouTube.
+  On macOS: `brew install yt-dlp ffmpeg`.
+  Adding songs from direct audio URLs works without them.
 
-   - Cloudflare Dashboard → R2 → Create bucket → name `kiku`
-   - R2 → Manage R2 API Tokens → Create API token
-     - Permissions: **Object Read & Write**, scoped to the `kiku` bucket
-   - Copy the Account ID (from the R2 page), the Access Key ID, and Secret
+## Getting started
 
-2. **Env vars**
+```sh
+git clone https://github.com/sterilitzia/kiku.git
+cd kiku
+npm install
+npm run build
+npm start
+```
 
-   ```
-   cp .env.local.example .env.local
-   # then fill in the four R2_* values
-   ```
+Open <http://localhost:3000>.
+That's it: no accounts or configuration needed.
 
-3. **Run**
+After pulling updates, run `npm run build` again before `npm start`.
 
-   ```
-   npm run dev
-   # open http://localhost:3000
-   ```
+## Where your music lives
 
-## How songs enter the library
+Everything is stored in the `.data/` folder inside the project:
 
-- **Direct MP3 URL** — sidebar → `+ add track` → `url` tab → paste an
-  `.mp3` URL. Server fetches it, reads ID3 tags + embedded art, uploads to R2.
-- **YouTube URL** — same modal, `youtube` tab. Server runs:
-  ```
-  yt-dlp -x --audio-format mp3 --audio-quality 0 \
-         --embed-thumbnail --add-metadata --no-playlist <url>
-  ```
-  then the file goes through the same metadata/upload path.
+- `.data/kiku.db` is the library database (SQLite).
+- `.data/media/` holds the audio files and covers.
+- `.data/covers-dithered/` is a cache of rendered covers and is safe to delete.
 
-## Routes
+To back up your library, copy `.data/`.
+To start over, delete it.
 
-- `GET /` — songs library
-- `GET /albums` — albums grouped from ID3 album tags
-- `GET /playlists` — placeholder (CRUD lands next phase)
-- `POST /api/ingest/url` — `{ url }` → song row
-- `POST /api/ingest/youtube` — `{ url }` → song row
-- `GET /api/stream/[id]` — 302 → presigned R2 audio URL (10 min)
-- `GET /api/cover/[id]` — 302 → presigned R2 cover URL
+### Optional: store music in Cloudflare R2
 
-## Roadmap
+If you'd rather keep audio in the cloud, kiku can use a [Cloudflare R2](https://developers.cloudflare.com/r2/) bucket instead of local disk.
+The library database stays local either way.
 
-- [x] Three-column shell (left nav / main / right player)
-- [x] Direct MP3 + YouTube ingest
-- [x] HTML5 audio playback via signed R2 streams
-- [x] Songs view, albums view (auto-grouped)
-- [ ] Playlist CRUD
-- [ ] In-app search (YouTube)
-- [ ] VSCode-style folder tree in the left sidebar
-- [ ] rmpc-style vim keybindings
-- [ ] iTunes Search API for album-art enrichment when ID3 has no cover
-- [ ] Queue panel + shuffle / repeat modes
+1. Create a bucket in the Cloudflare dashboard.
+2. Under R2 → Manage R2 API Tokens, create a token with **Object Read & Write** permission for that bucket.
+3. Copy `.env.example` to `.env.local` and fill in `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `R2_BUCKET`.
+4. Restart kiku.
+
+Set all four variables or none.
+Switching backends doesn't move existing songs, and songs stored on the other backend won't play, so pick one before building up a library.
+
+## Troubleshooting
+
+**YouTube says "Sign in to confirm you're not a bot".**
+Set `YT_COOKIES_FROM_BROWSER` in `.env.local` to a browser you're signed in to YouTube with (for example `firefox` or `chrome`), and yt-dlp will use its cookies.
+
+**YouTube downloads suddenly fail.**
+YouTube changes often; update yt-dlp (`brew upgrade yt-dlp` or `yt-dlp -U`).
+
+**Can I open kiku from another device?**
+kiku listens on `127.0.0.1` only, on purpose: it has no login, and anyone who can reach it can add and delete music.
+If you understand that, run `npx next start -H 0.0.0.0` to expose it on your network.
+
+## Development
+
+```sh
+npm run dev    # hot-reloading dev server on http://localhost:3000
+npm run lint
+```
+
+Built with Next.js (App Router), React, TypeScript, Tailwind CSS and better-sqlite3.
+
+## License
+
+[MIT](LICENSE)

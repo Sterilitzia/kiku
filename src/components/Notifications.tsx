@@ -11,18 +11,9 @@ export function Notifications() {
         const borderColor =
           n.kind === "error" ? "border-accent" : "border-fg";
         const titleColor =
-          n.kind === "error"
-            ? "text-accent"
-            : n.kind === "success"
-              ? "text-accent"
-              : "text-fg-muted";
+          n.kind === "info" ? "text-fg-muted" : "text-accent";
         const titleText =
-          n.title ??
-          (n.kind === "error"
-            ? "error"
-            : n.kind === "success"
-              ? "added"
-              : "info");
+          n.title ?? (n.kind === "info" ? "info" : n.kind === "error" ? "error" : "added");
         return (
           <button
             key={n.id}

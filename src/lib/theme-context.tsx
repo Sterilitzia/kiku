@@ -4,8 +4,7 @@ import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
-  useState,
+  useSyncExternalStore,
 } from "react";
 
 export type Theme = "light" | "dark";
@@ -25,19 +24,26 @@ function applyToHtml(t: Theme) {
   el.classList.add(t);
 }
 
-export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>("dark");
+// The class on <html> (set before paint by themeBootScript) is the single
+// source of truth; React just subscribes to it.
+function subscribe(onChange: () => void) {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["class"],
+  });
+  return () => observer.disconnect();
+}
 
-  // hydrate from the class the inline script already set
-  useEffect(() => {
-    const initial = document.documentElement.classList.contains("light")
-      ? "light"
-      : "dark";
-    setThemeState(initial);
-  }, []);
+const getSnapshot = (): Theme =>
+  document.documentElement.classList.contains("light") ? "light" : "dark";
+
+const getServerSnapshot = (): Theme => "dark";
+
+export function ThemeProvider({ children }: { children: React.ReactNode }) {
+  const theme = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 
   const setTheme = useCallback((t: Theme) => {
-    setThemeState(t);
     try {
       localStorage.setItem("kiku-theme", t);
     } catch {}

@@ -18,6 +18,14 @@ function formatGain(g: number) {
   return `${sign}${g.toFixed(1)}`;
 }
 
+const WIDTH = 460;
+const HEIGHT = 96;
+const MIN_DB = -15;
+const MAX_DB = 15;
+const NUM_POINTS = 140;
+const LOG_MIN_F = Math.log10(20);
+const LOG_MAX_F = Math.log10(20000);
+
 // Real-time frequency response of the cascaded biquad chain. Computed
 // analytically (no AudioContext required) so it updates while dragging
 // even before any song has played.
@@ -28,27 +36,16 @@ function EqCurve({
   enabled: boolean;
   gains: number[];
 }) {
-  const WIDTH = 460;
-  const HEIGHT = 96;
-  const MIN_DB = -15;
-  const MAX_DB = 15;
-  const MIN_F = 20;
-  const MAX_F = 20000;
-  const NUM_POINTS = 140;
-
-  const logMinF = Math.log10(MIN_F);
-  const logMaxF = Math.log10(MAX_F);
-
   const dbToY = (db: number) =>
     HEIGHT - ((db - MIN_DB) / (MAX_DB - MIN_DB)) * HEIGHT;
   const fToX = (f: number) =>
-    ((Math.log10(f) - logMinF) / (logMaxF - logMinF)) * WIDTH;
+    ((Math.log10(f) - LOG_MIN_F) / (LOG_MAX_F - LOG_MIN_F)) * WIDTH;
 
   const path = useMemo(() => {
     let d = "";
     for (let i = 0; i < NUM_POINTS; i++) {
       const t = i / (NUM_POINTS - 1);
-      const f = Math.pow(10, logMinF + t * (logMaxF - logMinF));
+      const f = Math.pow(10, LOG_MIN_F + t * (LOG_MAX_F - LOG_MIN_F));
       const db = combinedDb(f, EQ_BANDS, gains);
       const clamped = Math.max(MIN_DB, Math.min(MAX_DB, db));
       const x = t * WIDTH;
@@ -56,8 +53,6 @@ function EqCurve({
       d += i === 0 ? `M ${x.toFixed(2)} ${y.toFixed(2)}` : ` L ${x.toFixed(2)} ${y.toFixed(2)}`;
     }
     return d;
-    // logMinF/logMaxF are constants; depend only on gains
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gains]);
 
   const zeroY = dbToY(0);

@@ -1,22 +1,24 @@
 import { NextResponse } from "next/server";
-import { listBucketUsageBytes } from "@/lib/r2";
+import { storageBackend, storageUsage } from "@/lib/storage";
 
 export const runtime = "nodejs";
 
-// Listing the bucket is ~100-300ms; keep a short server-side memo so every
-// page render doesn't re-walk it. Five minutes is well past how often this
-// data could realistically change (ingest is the only mutator).
+// Walking the bucket or media folder takes a moment; ingest is the only
+// mutator, so a few minutes of staleness is fine.
 const TTL_MS = 5 * 60 * 1000;
-let cache: { bytes: number; at: number } | null = null;
+let cache: { usedBytes: number; capacityBytes: number | null; at: number } | null =
+  null;
 
 export async function GET() {
-  if (cache && Date.now() - cache.at < TTL_MS) {
-    return NextResponse.json({ usedBytes: cache.bytes, cached: true });
-  }
   try {
-    const bytes = await listBucketUsageBytes();
-    cache = { bytes, at: Date.now() };
-    return NextResponse.json({ usedBytes: bytes, cached: false });
+    if (!cache || Date.now() - cache.at > TTL_MS) {
+      cache = { ...(await storageUsage()), at: Date.now() };
+    }
+    return NextResponse.json({
+      backend: storageBackend(),
+      usedBytes: cache.usedBytes,
+      capacityBytes: cache.capacityBytes,
+    });
   } catch (e) {
     return new NextResponse((e as Error).message, { status: 502 });
   }

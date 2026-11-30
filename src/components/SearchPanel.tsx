@@ -17,7 +17,7 @@ type SearchResult = {
 
 type Classified =
   | { kind: "search" }
-  | { kind: "mp3"; url: string }
+  | { kind: "audio"; url: string }
   | { kind: "video"; url: string }
   | { kind: "playlist"; url: string };
 
@@ -30,7 +30,7 @@ function classify(input: string): Classified {
   } catch {
     return { kind: "search" };
   }
-  if (/\.mp3(\?|$)/i.test(u.pathname)) return { kind: "mp3", url: t };
+  if (/\.(mp3|m4a|ogg|opus)$/i.test(u.pathname)) return { kind: "audio", url: t };
   const host = u.hostname.toLowerCase();
   const isYt =
     host === "youtube.com" ||
@@ -64,26 +64,23 @@ export function SearchPanel() {
   const [addedIds, setAddedIds] = useState<Set<string>>(new Set());
   const [urlIngesting, setUrlIngesting] = useState(false);
   const [lastAddedKind, setLastAddedKind] = useState<string | null>(null);
+  const [selectedIndex, setSelectedIndex] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
+  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   const classification = useMemo(() => classify(query), [query]);
 
   useEffect(() => {
-    setLastAddedKind(null);
-  }, [query]);
+    itemRefs.current[selectedIndex]?.scrollIntoView({ block: "nearest" });
+  }, [selectedIndex]);
 
   useEffect(() => {
-    if (classification.kind !== "search") {
-      setResults(null);
-      setLoading(false);
-      return;
-    }
+    // Non-search input and too-short queries are cleared in the input's
+    // onChange handler; here we only run the debounced fetch.
+    if (classification.kind !== "search") return;
     const q = query.trim();
-    if (q.length < 2) {
-      setResults(null);
-      setErr(null);
-      return;
-    }
+    if (q.length < 2) return;
     abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
@@ -97,7 +94,10 @@ export function SearchPanel() {
         );
         if (!res.ok) throw new Error(await res.text());
         const data = (await res.json()) as SearchResult[];
-        if (!ctrl.signal.aborted) setResults(data);
+        if (!ctrl.signal.aborted) {
+          setResults(data);
+          setSelectedIndex(0);
+        }
       } catch (e: unknown) {
         if ((e as Error).name === "AbortError") return;
         if (!ctrl.signal.aborted)
@@ -117,7 +117,7 @@ export function SearchPanel() {
     const kind = classification.kind;
     const sourceUrl = classification.url;
     const endpoint =
-      kind === "mp3"
+      kind === "audio"
         ? "/api/ingest/url"
         : kind === "playlist"
           ? "/api/ingest/youtube-album"
@@ -159,6 +159,10 @@ export function SearchPanel() {
       notify({ kind: "error", message: msg });
     } finally {
       setUrlIngesting(false);
+      // Ingesting from a clicked control drops keyboard focus (the button
+      // becomes disabled). Return it to the search input so Esc reliably
+      // closes the modal and the next search can start without a click.
+      inputRef.current?.focus();
     }
   }
 
@@ -206,15 +210,51 @@ export function SearchPanel() {
       notify({ kind: "error", message: msg });
     } finally {
       setIngestingId(null);
+      // See ingestUrl(): restore focus so Esc closes the modal after a
+      // click-to-ingest leaves focus on a now-disabled result button.
+      inputRef.current?.focus();
     }
   }
 
   return (
     <div>
       <input
+        ref={inputRef}
         autoFocus
         value={query}
-        onChange={(e) => setQuery(e.target.value)}
+        onChange={(e) => {
+          const v = e.target.value;
+          setQuery(v);
+          setLastAddedKind(null);
+          // Clear stale results when the input is no longer a live search.
+          if (classify(v).kind !== "search" || v.trim().length < 2) {
+            setResults(null);
+            setLoading(false);
+            setErr(null);
+          }
+        }}
+        onKeyDown={(e) => {
+          // A pasted url ingests directly on Enter; no list to navigate.
+          if (classification.kind !== "search") {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              ingestUrl();
+            }
+            return;
+          }
+          const count = results?.length ?? 0;
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            if (count > 0) setSelectedIndex((i) => Math.min(i + 1, count - 1));
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            if (count > 0) setSelectedIndex((i) => Math.max(i - 1, 0));
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+            const r = results?.[selectedIndex];
+            if (r && !addedIds.has(r.id) && ingestingId === null) ingest(r);
+          }
+        }}
         placeholder="search youtube — artist, song, anything"
         className="mt-3 w-full bg-surface border border-border px-3 py-2 text-sm text-fg outline-none focus:border-accent placeholder:text-fg-dim"
         data-quick-search
@@ -257,7 +297,7 @@ export function SearchPanel() {
               ? "youtube playlist (full album)"
               : classification.kind === "video"
                 ? "youtube video"
-                : "mp3 file"}
+                : "audio file"}
           </div>
           <button
             onClick={ingestUrl}
@@ -289,15 +329,22 @@ export function SearchPanel() {
 
       {classification.kind === "search" && results !== null && results.length > 0 && (
         <ul className="mt-4 max-h-96 overflow-y-auto border-t border-border">
-          {results.map((r) => {
+          {results.map((r, idx) => {
             const added = addedIds.has(r.id);
             const ingesting = ingestingId === r.id;
+            const selected = idx === selectedIndex;
             return (
               <li key={r.id} className="border-b border-border last:border-b-0">
                 <button
+                  ref={(el) => {
+                    itemRefs.current[idx] = el;
+                  }}
                   onClick={() => ingest(r)}
+                  onMouseMove={() => setSelectedIndex(idx)}
                   disabled={ingesting || added || ingestingId !== null}
-                  className="w-full flex items-center gap-3 p-2 text-left hover:bg-surface disabled:opacity-50 disabled:cursor-default transition-colors"
+                  className={`w-full flex items-center gap-3 p-2 text-left hover:bg-surface disabled:opacity-50 disabled:cursor-default transition-colors ${
+                    selected ? "bg-surface" : ""
+                  }`}
                 >
                   <div className="w-16 h-12 bg-surface border border-border overflow-hidden shrink-0 grid place-items-center text-fg-dim text-xs">
                     {r.thumbnailUrl ? (

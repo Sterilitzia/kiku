@@ -100,8 +100,8 @@ export function deleteSong(id: string) {
   getDb().prepare(`DELETE FROM songs WHERE id = ?`).run(id);
 }
 
-// Bulk delete — returns the songs that were actually removed so the caller
-// can tear down their R2 objects. Runs the deletes in a single transaction.
+// Returns the songs that were actually removed so the caller can delete their
+// stored audio and covers. Runs in a single transaction.
 export function deleteSongs(ids: string[]): Song[] {
   if (ids.length === 0) return [];
   const db = getDb();
@@ -168,17 +168,6 @@ export function renameAlbum(from: string, to: string) {
     .run(from);
   getDb()
     .prepare(`UPDATE songs SET album = @to WHERE album = @from`)
-    .run({ from, to });
-}
-
-export function renameArtist(from: string, to: string) {
-  getDb()
-    .prepare(
-      `DELETE FROM lyrics WHERE song_id IN (SELECT id FROM songs WHERE artist = ?)`
-    )
-    .run(from);
-  getDb()
-    .prepare(`UPDATE songs SET artist = @to WHERE artist = @from`)
     .run({ from, to });
 }
 

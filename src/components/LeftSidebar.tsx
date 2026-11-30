@@ -5,7 +5,9 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme, type Theme } from "@/lib/theme-context";
 import { usePlayer } from "@/lib/player-context";
+import { usePersistedState } from "@/lib/persisted-state";
 import { EqualizerModal } from "./EqualizerModal";
+import { ControlsModal } from "./ControlsModal";
 
 const nav = [
   { href: "/", label: "songs" },
@@ -14,24 +16,20 @@ const nav = [
   { href: "/liked", label: "liked" },
 ];
 
+const decodeOpen = (raw: string | null) => (raw == null ? null : raw === "1");
+const encodeOpen = (open: boolean | null) => (open ? "1" : "0");
+
 function useCollapsed(key: string, defaultOpen = true) {
-  const [open, setOpen] = useState(defaultOpen);
-  useEffect(() => {
-    try {
-      const v = localStorage.getItem(`kiku-section-${key}`);
-      if (v != null) setOpen(v === "1");
-    } catch {}
-  }, [key]);
-  const toggle = useCallback(() => {
-    setOpen((o) => {
-      const next = !o;
-      try {
-        localStorage.setItem(`kiku-section-${key}`, next ? "1" : "0");
-      } catch {}
-      return next;
-    });
-  }, [key]);
-  return [open, toggle] as const;
+  const [stored, setStored] = usePersistedState(
+    `kiku-section-${key}`,
+    decodeOpen,
+    encodeOpen
+  );
+  const toggle = useCallback(
+    () => setStored((o) => !(o ?? defaultOpen)),
+    [setStored, defaultOpen]
+  );
+  return [stored ?? defaultOpen, toggle] as const;
 }
 
 export function LeftSidebar({
@@ -46,6 +44,7 @@ export function LeftSidebar({
   const { theme, setTheme } = useTheme();
   const { eqEnabled, toggleEQ } = usePlayer();
   const [eqOpen, setEqOpen] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
 
   // Tab / Shift+Tab cycles through library nav routes. Skipped while typing
   // so form-focus management still works.
@@ -169,6 +168,16 @@ export function LeftSidebar({
             </button>
           </div>
         </div>
+        <div className="pl-6 pr-3 py-1.5 mt-1">
+          <div className="text-[10px] text-fg-dim mb-1.5">controls</div>
+          <button
+            onClick={() => setControlsOpen(true)}
+            className="w-full px-2 py-1 text-xs border border-border text-fg-muted hover:text-fg hover:border-accent transition-colors"
+            aria-label="view controls"
+          >
+            view
+          </button>
+        </div>
       </Section>
 
       <div className="mt-auto shrink-0">
@@ -183,6 +192,7 @@ export function LeftSidebar({
         </div>
       </div>
       {eqOpen && <EqualizerModal onClose={() => setEqOpen(false)} />}
+      {controlsOpen && <ControlsModal onClose={() => setControlsOpen(false)} />}
     </aside>
   );
 }

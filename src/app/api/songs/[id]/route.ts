@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSong, deleteSong, updateSong } from "@/lib/db";
-import { deleteObject } from "@/lib/r2";
+import { deleteObject } from "@/lib/storage";
+import { invalidateDitherCache } from "@/lib/dither";
 
 export const runtime = "nodejs";
 
@@ -14,6 +15,7 @@ export async function DELETE(
   await deleteObject(song.storage_key).catch(() => {});
   if (song.cover_url) {
     await deleteObject(`covers/${id}`).catch(() => {});
+    invalidateDitherCache(id);
   }
   deleteSong(id);
   return new NextResponse(null, { status: 204 });

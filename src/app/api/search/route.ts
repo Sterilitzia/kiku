@@ -1,21 +1,7 @@
 import { NextResponse } from "next/server";
-import { spawn } from "node:child_process";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
-
-type FlatEntry = {
-  id?: string;
-  title?: string;
-  url?: string;
-  uploader?: string;
-  channel?: string;
-  duration?: number;
-  thumbnails?: Array<{ url?: string; width?: number; height?: number }>;
-  thumbnail?: string;
-  playlist_count?: number;
-  _type?: string;
-};
 
 export type SearchResult = {
   kind: "video" | "playlist";
@@ -28,115 +14,273 @@ export type SearchResult = {
   thumbnailUrl: string | null;
 };
 
-function execYtDlp(args: string[], timeoutMs = 15000): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const p = spawn("yt-dlp", args, { stdio: ["ignore", "pipe", "pipe"] });
-    let out = "";
-    let err = "";
-    const t = setTimeout(() => {
-      p.kill("SIGTERM");
-      reject(new Error("yt-dlp timed out"));
-    }, timeoutMs);
-    p.stdout.on("data", (d) => (out += d.toString()));
-    p.stderr.on("data", (d) => (err += d.toString()));
-    p.on("error", (e) => {
-      clearTimeout(t);
-      reject(e);
-    });
-    p.on("close", (code) => {
-      clearTimeout(t);
-      if (code === 0) resolve(out);
-      else reject(new Error(err.trim() || `yt-dlp exited ${code}`));
-    });
+// Direct calls to YouTube's internal (InnerTube) JSON API — the same endpoint
+// the web clients use. One HTTP POST instead of spawning yt-dlp (which
+// scrapes result pages): ~1s instead of 3-8s per query.
+const UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +
+  "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+async function innertubeSearch(opts: {
+  host: string;
+  clientName: string;
+  clientVersion: string;
+  query: string;
+  params: string;
+  // InnerTube supports partial responses; a fields mask shrinks the payload
+  // from ~1.5MB to ~15KB, which is most of the latency win.
+  fields: string;
+}): Promise<unknown> {
+  const url = `https://${opts.host}/youtubei/v1/search?prettyPrint=false&fields=${encodeURIComponent(opts.fields)}`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: `https://${opts.host}`,
+      "user-agent": UA,
+    },
+    body: JSON.stringify({
+      context: {
+        client: {
+          clientName: opts.clientName,
+          clientVersion: opts.clientVersion,
+          hl: "en",
+          gl: "US",
+        },
+      },
+      query: opts.query,
+      params: opts.params,
+    }),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw new Error(`innertube ${res.status}`);
+  return res.json();
+}
+
+function parseDuration(text: string | undefined): number | null {
+  if (!text) return null;
+  const parts = text.split(":").map((p) => parseInt(p, 10));
+  if (parts.some((n) => isNaN(n))) return null;
+  return parts.reduce((acc, n) => acc * 60 + n, 0);
+}
+
+type VideoRenderer = {
+  videoId?: string;
+  title?: { runs?: Array<{ text?: string }> };
+  ownerText?: { runs?: Array<{ text?: string }> };
+  ownerBadges?: Array<{ metadataBadgeRenderer?: { style?: string } }>;
+  lengthText?: { simpleText?: string };
+  thumbnail?: { thumbnails?: Array<{ url?: string; width?: number }> };
+};
+
+const VIDEO_FIELDS =
+  "contents.twoColumnSearchResultsRenderer.primaryContents.sectionListRenderer" +
+  ".contents.itemSectionRenderer.contents.videoRenderer(videoId,title.runs.text," +
+  "ownerText.runs.text,ownerBadges,lengthText.simpleText,thumbnail.thumbnails)";
+
+async function searchVideos(q: string, limit: number): Promise<SearchResult[]> {
+  const data = (await innertubeSearch({
+    host: "www.youtube.com",
+    clientName: "WEB",
+    clientVersion: "2.20250110.00.00",
+    query: q,
+    params: "EgIQAQ==", // filter: type=video (drops shorts/channel shelves)
+    fields: VIDEO_FIELDS,
+  })) as {
+    contents?: {
+      twoColumnSearchResultsRenderer?: {
+        primaryContents?: {
+          sectionListRenderer?: {
+            contents?: Array<{
+              itemSectionRenderer?: {
+                contents?: Array<{ videoRenderer?: VideoRenderer }>;
+              };
+            }>;
+          };
+        };
+      };
+    };
+  };
+
+  const sections =
+    data.contents?.twoColumnSearchResultsRenderer?.primaryContents
+      ?.sectionListRenderer?.contents ?? [];
+  const videos: VideoRenderer[] = [];
+  for (const s of sections) {
+    for (const it of s.itemSectionRenderer?.contents ?? []) {
+      if (it.videoRenderer?.videoId) videos.push(it.videoRenderer);
+    }
+  }
+
+  // Re-rank for music relevance: official artist uploads float up, hour-long
+  // mixes/compilations sink. Base score preserves YouTube's own order.
+  const scored = videos.map((v, i) => {
+    const owner = v.ownerText?.runs?.[0]?.text ?? "";
+    const badges = (v.ownerBadges ?? []).map(
+      (b) => b.metadataBadgeRenderer?.style ?? ""
+    );
+    const dur = parseDuration(v.lengthText?.simpleText);
+    let score = i;
+    if (badges.includes("BADGE_STYLE_TYPE_VERIFIED_ARTIST")) score -= 5;
+    else if (owner.endsWith(" - Topic")) score -= 5;
+    else if (badges.includes("BADGE_STYLE_TYPE_VERIFIED")) score -= 1;
+    if (dur !== null && dur > 1200) score += 8; // >20min: almost surely a mix
+    else if (dur !== null && dur > 600) score += 3;
+    return { v, score, dur };
+  });
+  scored.sort((a, b) => a.score - b.score);
+
+  return scored.slice(0, limit).map(({ v, dur }) => {
+    const thumbs = v.thumbnail?.thumbnails ?? [];
+    return {
+      kind: "video" as const,
+      id: v.videoId!,
+      url: `https://www.youtube.com/watch?v=${v.videoId}`,
+      title: v.title?.runs?.map((r) => r.text).join("") ?? "(untitled)",
+      uploader: v.ownerText?.runs?.[0]?.text ?? null,
+      duration: dur,
+      videoCount: null,
+      thumbnailUrl: thumbs[thumbs.length - 1]?.url ?? null,
+    };
   });
 }
 
-function withCookies(args: string[]): string[] {
-  const browser = process.env.YT_COOKIES_FROM_BROWSER?.trim();
-  if (!browser) return args;
-  return ["--cookies-from-browser", browser, ...args];
-}
+type MusicItem = {
+  flexColumns?: Array<{
+    musicResponsiveListItemFlexColumnRenderer?: {
+      text?: { runs?: Array<{ text?: string }> };
+    };
+  }>;
+  thumbnail?: {
+    musicThumbnailRenderer?: {
+      thumbnail?: { thumbnails?: Array<{ url?: string; width?: number }> };
+    };
+  };
+  overlay?: {
+    musicItemThumbnailOverlayRenderer?: {
+      content?: {
+        musicPlayButtonRenderer?: {
+          playNavigationEndpoint?: {
+            watchPlaylistEndpoint?: { playlistId?: string };
+          };
+        };
+      };
+    };
+  };
+};
 
-function pickThumbnail(e: FlatEntry): string | null {
-  if (e.thumbnail) return e.thumbnail;
-  const list = e.thumbnails ?? [];
-  if (list.length === 0) return null;
-  const sorted = [...list].sort((a, b) => (a.width ?? 0) - (b.width ?? 0));
-  const mid = sorted[Math.floor(sorted.length / 2)] ?? sorted[0];
-  return mid?.url ?? null;
-}
+const ALBUM_FIELDS =
+  "contents.tabbedSearchResultsRenderer.tabs.tabRenderer.content" +
+  ".sectionListRenderer.contents.musicShelfRenderer.contents" +
+  ".musicResponsiveListItemRenderer(flexColumns,thumbnail,overlay" +
+  ".musicItemThumbnailOverlayRenderer.content.musicPlayButtonRenderer" +
+  ".playNavigationEndpoint)";
 
-async function searchVideos(
-  q: string,
-  limit: number
-): Promise<SearchResult[]> {
-  const args = withCookies([
-    "-J",
-    "--flat-playlist",
-    "--quiet",
-    "--no-warnings",
-    `ytsearch${limit}:${q}`,
-  ]);
-  const json = await execYtDlp(args);
-  const data = JSON.parse(json) as { entries?: FlatEntry[] };
-  return (data.entries ?? [])
-    .filter((e): e is FlatEntry & { id: string } => !!e.id)
-    .map((e) => ({
-      kind: "video" as const,
-      id: e.id,
-      url: e.url || `https://www.youtube.com/watch?v=${e.id}`,
-      title: e.title ?? "(untitled)",
-      uploader: e.uploader ?? e.channel ?? null,
-      duration: typeof e.duration === "number" ? e.duration : null,
-      videoCount: null,
-      thumbnailUrl: pickThumbnail(e),
-    }));
-}
+// YT Music album search: returns real albums with their OLAK5uy_ audio
+// playlist — clean per-track audio, unlike user-made playlist scraping.
+async function searchAlbums(q: string, limit: number): Promise<SearchResult[]> {
+  const data = (await innertubeSearch({
+    host: "music.youtube.com",
+    clientName: "WEB_REMIX",
+    clientVersion: "1.20260915.14.00",
+    query: q,
+    params: "EgWKAQIYAWoMEA4QChADEAQQCRAF", // filter: albums
+    fields: ALBUM_FIELDS,
+  })) as {
+    contents?: {
+      tabbedSearchResultsRenderer?: {
+        tabs?: Array<{
+          tabRenderer?: {
+            content?: {
+              sectionListRenderer?: {
+                contents?: Array<{
+                  musicShelfRenderer?: {
+                    contents?: Array<{
+                      musicResponsiveListItemRenderer?: MusicItem;
+                    }>;
+                  };
+                }>;
+              };
+            };
+          };
+        }>;
+      };
+    };
+  };
 
-async function searchPlaylists(
-  q: string,
-  limit: number
-): Promise<SearchResult[]> {
-  // sp=EgIQAw== is YouTube's "Type: Playlist" search filter token.
-  const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
-    q
-  )}&sp=EgIQAw%3D%3D`;
-  const args = withCookies([
-    "-J",
-    "--flat-playlist",
-    "--quiet",
-    "--no-warnings",
-    "--playlist-end",
-    String(limit),
-    searchUrl,
-  ]);
-  const json = await execYtDlp(args);
-  const data = JSON.parse(json) as { entries?: FlatEntry[] };
-  return (data.entries ?? [])
-    .filter((e): e is FlatEntry & { id: string } => !!e.id)
-    .filter(
-      (e) =>
-        e._type === "playlist" ||
-        e._type === "url" ||
-        (e.url ?? "").includes("list=") ||
-        (e.url ?? "").includes("/playlist")
-    )
-    .map((e) => ({
-      kind: "playlist" as const,
-      id: e.id,
-      url: e.url || `https://www.youtube.com/playlist?list=${e.id}`,
-      title: e.title ?? "(untitled)",
-      uploader: e.uploader ?? e.channel ?? null,
-      duration: null,
-      videoCount:
-        typeof e.playlist_count === "number" ? e.playlist_count : null,
-      thumbnailUrl: pickThumbnail(e),
-    }));
+  const sections =
+    data.contents?.tabbedSearchResultsRenderer?.tabs?.[0]?.tabRenderer?.content
+      ?.sectionListRenderer?.contents ?? [];
+  const out: SearchResult[] = [];
+  for (const s of sections) {
+    for (const c of s.musicShelfRenderer?.contents ?? []) {
+      const item = c.musicResponsiveListItemRenderer;
+      if (!item) continue;
+      const playlistId =
+        item.overlay?.musicItemThumbnailOverlayRenderer?.content
+          ?.musicPlayButtonRenderer?.playNavigationEndpoint
+          ?.watchPlaylistEndpoint?.playlistId;
+      if (!playlistId) continue;
+
+      const cols = (item.flexColumns ?? []).map((f) =>
+        (f.musicResponsiveListItemFlexColumnRenderer?.text?.runs ?? [])
+          .map((r) => r.text ?? "")
+          .join("")
+      );
+      let title = cols[0] || "(untitled)";
+      // Clean up release-type prefixes ("Album - X" / "Single - X").
+      title = title.replace(/^(album|single|ep)\s*[-\u2013\u2014]\s*/i, '');
+      // Subtitle looks like "Album • Radiohead • 2007" — drop the type word.
+      const subtitleParts = (cols[1] ?? "")
+        .split("•")
+        .map((p) => p.trim())
+        .filter(Boolean);
+      const uploader =
+        subtitleParts.length > 1
+          ? subtitleParts.slice(1).join(" · ")
+          : (subtitleParts[0] ?? null);
+
+      const thumbs =
+        item.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ?? [];
+      // Search thumbs are tiny (60px); googleusercontent lets us rewrite the
+      // size suffix for a sharper image in the results list.
+      const rawThumb = thumbs[thumbs.length - 1]?.url ?? null;
+      const thumbnailUrl =
+        rawThumb?.replace(/=w\d+-h\d+/, "=w226-h226") ?? null;
+
+      out.push({
+        kind: "playlist",
+        id: playlistId,
+        url: `https://www.youtube.com/playlist?list=${playlistId}`,
+        title,
+        uploader,
+        duration: null,
+        videoCount: null,
+        thumbnailUrl,
+      });
+      if (out.length >= limit) return out;
+    }
+  }
+  return out;
 }
 
 type CacheEntry = { results: SearchResult[]; at: number };
 const cache = new Map<string, CacheEntry>();
 const CACHE_TTL_MS = 5 * 60 * 1000;
+
+// Turn raw fetch/abort errors into something a human can act on. The common
+// case: a network that DNS-blocks YouTube (school/work filters) — the request
+// blackholes until the abort timeout fires.
+function errMsg(e: unknown): string {
+  const m = e instanceof Error ? e.message : String(e);
+  if (/timeout|aborted/i.test(m)) {
+    return "youtube unreachable (timed out) — this network may be blocking it";
+  }
+  if (/fetch failed|ENOTFOUND|ECONNREFUSED|ECONNRESET/i.test(m)) {
+    return "youtube unreachable — this network may be blocking it";
+  }
+  return m;
+}
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
@@ -149,17 +293,20 @@ export async function GET(req: Request) {
     return NextResponse.json(hit.results);
   }
 
-  try {
-    // Two YouTube queries in parallel. If either fails, return what we have.
-    const [playlists, videos] = await Promise.all([
-      searchPlaylists(q, 5).catch(() => [] as SearchResult[]),
-      searchVideos(q, 10).catch(() => [] as SearchResult[]),
-    ]);
-    // Playlists first — they're whole albums, more valuable per row.
-    const results = [...playlists, ...videos];
-    cache.set(cacheKey, { results, at: Date.now() });
-    return NextResponse.json(results);
-  } catch (e) {
-    return new NextResponse((e as Error).message, { status: 502 });
+  // Albums (YT Music) and videos (YouTube) in parallel. If one source fails the
+  // other is still served; if both fail the user gets a real error instead of
+  // an empty result, and nothing is cached so a retry tries again.
+  const [albumsRes, videosRes] = await Promise.allSettled([
+    searchAlbums(q, 5),
+    searchVideos(q, 10),
+  ]);
+  if (albumsRes.status === "rejected" && videosRes.status === "rejected") {
+    return new NextResponse(errMsg(videosRes.reason), { status: 502 });
   }
+  const albums = albumsRes.status === "fulfilled" ? albumsRes.value : [];
+  const videos = videosRes.status === "fulfilled" ? videosRes.value : [];
+  // Albums first — they're whole albums, more valuable per row.
+  const results = [...albums, ...videos];
+  cache.set(cacheKey, { results, at: Date.now() });
+  return NextResponse.json(results);
 }

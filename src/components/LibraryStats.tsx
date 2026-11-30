@@ -1,6 +1,5 @@
-// Server component — re-renders on every router.refresh() so the counts
-// stay current after ingests, deletes, likes, playlist changes, etc.
-// No client fetching / polling required.
+// Server component: router.refresh() re-renders it, so counts stay current
+// after ingests, deletes, likes and playlist changes.
 import { getStats } from "@/lib/db";
 
 export function LibraryStats() {

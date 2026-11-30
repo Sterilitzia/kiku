@@ -8,52 +8,47 @@ type LyricsData = { synced: LrcLine[] | null; plain: string | null };
 
 const WINDOW = 12;
 
+// Index of the last line whose timestamp has passed, or -1 before the first.
+function findActiveIdx(lines: LrcLine[], time: number) {
+  let i = -1;
+  for (let j = 0; j < lines.length; j++) {
+    if (lines[j].time <= time) i = j;
+    else break;
+  }
+  return i;
+}
+
 export function Lyrics() {
   const { current, currentTime } = usePlayer();
-  const [data, setData] = useState<LyricsData | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [activeIdx, setActiveIdx] = useState(-1);
+  const songId = current?.id ?? null;
+  // Tagged with the song it belongs to, so a stale result is never shown
+  // and "loading" is simply "we have no result for this song yet".
+  const [result, setResult] = useState<{
+    songId: string;
+    data: LyricsData | null;
+  } | null>(null);
 
-  // Fetch lyrics when current song changes
   useEffect(() => {
-    if (!current) {
-      setData(null);
-      setActiveIdx(-1);
-      return;
-    }
+    if (!songId) return;
     let aborted = false;
-    setLoading(true);
-    setData(null);
-    setActiveIdx(-1);
-    fetch(`/api/lyrics/${current.id}`)
+    fetch(`/api/lyrics/${songId}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (!aborted) setData(d as LyricsData | null);
+        if (!aborted) setResult({ songId, data: d as LyricsData | null });
       })
       .catch(() => {
-        if (!aborted) setData(null);
-      })
-      .finally(() => {
-        if (!aborted) setLoading(false);
+        if (!aborted) setResult({ songId, data: null });
       });
     return () => {
       aborted = true;
     };
-  }, [current?.id]);
-
-  // Track active line. Only re-render when the index actually changes.
-  useEffect(() => {
-    const lines = data?.synced;
-    if (!lines || lines.length === 0) return;
-    let i = -1;
-    for (let j = 0; j < lines.length; j++) {
-      if (lines[j].time <= currentTime) i = j;
-      else break;
-    }
-    setActiveIdx((prev) => (prev === i ? prev : i));
-  }, [currentTime, data]);
+  }, [songId]);
 
   if (!current) return null;
+
+  const loading = result?.songId !== current.id;
+  const data = loading ? null : result.data;
+  const activeIdx = data?.synced ? findActiveIdx(data.synced, currentTime) : -1;
 
   const wrap = "mt-10 select-none border border-border p-3";
   const label =

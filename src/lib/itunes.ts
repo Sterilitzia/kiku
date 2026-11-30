@@ -1,13 +1,13 @@
 import "server-only";
 
-export type LookupHit = {
+type LookupHit = {
   album: string | null;
   artist: string | null;
   artworkUrl: string | null;
 };
 
 // Strip noise YouTube uploaders add to song titles before searching.
-export function cleanTitle(t: string): string {
+function cleanTitle(t: string): string {
   let s = t;
   s = s.replace(
     /\s*[\[\(]\s*(official\s+(music\s+)?video|official\s+audio|official\s+lyric\s+video|lyric\s+video|lyrics|audio|hd|hq|4k|mv|visualizer|video)\s*[\]\)]\s*/gi,

@@ -35,7 +35,7 @@ export function AddTrackModal({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="mt-2 text-[10px] text-fg-dim">
-          search youtube or paste a video / playlist / mp3 url
+          search youtube or paste a video / playlist / audio file url
         </div>
 
         <SearchPanel />

@@ -1,25 +1,23 @@
 import type { NextConfig } from "next";
 
+const root = process.cwd();
+
 const nextConfig: NextConfig = {
-  // Heavy server-only packages — let Node require() them at runtime instead
-  // of having webpack bundle the whole tree. Without this, the first hit on
-  // /api/stream/[id], /api/cover/[id], or ingest routes can hang the dev
-  // server for tens of seconds bundling the AWS SDK.
+  // Loaded by Node at runtime instead of being bundled (native addons, and
+  // large SDKs that would otherwise slow every compile).
   serverExternalPackages: [
     "better-sqlite3",
+    "sharp",
     "@aws-sdk/client-s3",
     "@aws-sdk/s3-request-presigner",
     "@smithy/node-http-handler",
     "music-metadata",
   ],
-  // Pin the workspace root explicitly. There's a stray package.json in $HOME
-  // (an old dat.gui experiment) which makes Next auto-infer the home dir as
-  // root and trace-scan the entire home tree on every compile — webpack hangs
-  // forever.
-  outputFileTracingRoot: process.cwd(),
+  // Pin the project root so a stray lockfile or package.json in a parent
+  // directory can't make Next scan far outside the project.
+  turbopack: { root },
+  outputFileTracingRoot: root,
   devIndicators: false,
-  // Turbopack hangs silently on startup with this Next 16.2.7 build
-  // (no port bind, no error). Sticking with webpack until upstream fixes.
 };
 
 export default nextConfig;

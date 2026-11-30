@@ -1,7 +1,7 @@
 import "server-only";
 import { parseBuffer } from "music-metadata";
 
-export type ParsedMeta = {
+type ParsedMeta = {
   title: string | null;
   artist: string | null;
   album: string | null;
@@ -38,5 +38,4 @@ export async function readAudioMeta(
   }
 }
 
-// Kept for any callers still importing the old name.
-export const readMp3Meta = readAudioMeta;
+

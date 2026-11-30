@@ -258,7 +258,7 @@ function Row({
             onSelectClick?.(index, song.id, e);
           }
         }}
-        aria-selected={selected}
+        data-selected={selected || undefined}
         className={`group ${grid} text-sm border-l-2 ${
           selected
             ? "border-fg bg-surface-2"
@@ -382,9 +382,12 @@ function LikeButton({ song }: { song: Song }) {
   const [busy, setBusy] = useState(false);
 
   // Sync local state if the underlying song prop changes (e.g. after refresh).
-  useEffect(() => {
+  // Done during render, per React's "adjusting state when a prop changes".
+  const [syncedLikedAt, setSyncedLikedAt] = useState(song.liked_at);
+  if (song.liked_at !== syncedLikedAt) {
+    setSyncedLikedAt(song.liked_at);
     setLiked(!!song.liked_at);
-  }, [song.liked_at]);
+  }
 
   async function toggle(e: React.MouseEvent) {
     e.stopPropagation();
