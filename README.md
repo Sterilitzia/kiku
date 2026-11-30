@@ -1,5 +1,5 @@
 # kiku
-
+<img width="2952" height="1598" alt="image" src="https://github.com/user-attachments/assets/6f92a81d-b49f-4a2e-8f29-eb66f27be845" />
 A self-hosted music player for one person, running on your own machine.
 Add songs from YouTube or a direct audio link, and kiku keeps them in a local library with album art, lyrics and playlists.
 
