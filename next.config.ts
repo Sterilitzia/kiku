@@ -18,6 +18,8 @@ const nextConfig: NextConfig = {
   turbopack: { root },
   outputFileTracingRoot: root,
   devIndicators: false,
+  // Don't let `next dev` write an AGENTS.md into the repo.
+  agentRules: false,
 };
 
 export default nextConfig;

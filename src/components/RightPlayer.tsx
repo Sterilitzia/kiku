@@ -1,6 +1,6 @@
 "use client";
 
-import { usePlayer } from "@/lib/player-context";
+import { usePlayer, usePlaybackTime } from "@/lib/player-context";
 import { Waveform } from "./Waveform";
 import { Lyrics } from "./Lyrics";
 import { QueuePanel } from "./QueuePanel";
@@ -13,12 +13,33 @@ function fmt(t: number) {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
+function Scrubber() {
+  const { current, duration, seek } = usePlayer();
+  const currentTime = usePlaybackTime();
+  return (
+    <div className="mt-4">
+      <input
+        type="range"
+        min={0}
+        max={duration || 0}
+        step={0.1}
+        value={currentTime}
+        onChange={(e) => seek(parseFloat(e.target.value))}
+        className="w-full"
+        disabled={!current}
+      />
+      <div className="flex justify-between text-[10px] text-fg-dim mt-1">
+        <span>{fmt(currentTime)}</span>
+        <span>{fmt(duration)}</span>
+      </div>
+    </div>
+  );
+}
+
 export function RightPlayer() {
   const {
     current,
     isPlaying,
-    currentTime,
-    duration,
     volume,
     loopMode,
     shuffle,
@@ -26,7 +47,6 @@ export function RightPlayer() {
     toggle,
     next,
     prev,
-    seek,
     setVol,
     cycleLoop,
     toggleShuffle,
@@ -35,7 +55,7 @@ export function RightPlayer() {
 
 
   return (
-    <aside className="flex flex-col h-full p-6 min-w-0 overflow-x-hidden">
+    <aside className="flex flex-col h-full p-6 min-w-0 overflow-x-hidden overflow-y-auto [contain:strict] [&>*]:shrink-0">
       <div className="aspect-square w-full bg-surface border border-border overflow-hidden relative">
         {current?.cover_url ? (
           <DitheredImage
@@ -60,22 +80,7 @@ export function RightPlayer() {
         </div>
       </div>
 
-      <div className="mt-4">
-        <input
-          type="range"
-          min={0}
-          max={duration || 0}
-          step={0.1}
-          value={currentTime}
-          onChange={(e) => seek(parseFloat(e.target.value))}
-          className="w-full"
-          disabled={!current}
-        />
-        <div className="flex justify-between text-[10px] text-fg-dim mt-1">
-          <span>{fmt(currentTime)}</span>
-          <span>{fmt(duration)}</span>
-        </div>
-      </div>
+      <Scrubber />
 
       <div className="mt-6 flex items-center justify-center gap-5">
         <button

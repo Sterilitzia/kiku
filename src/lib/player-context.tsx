@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -52,7 +53,6 @@ const encodeShuffle = (s: boolean) => (s ? "1" : "0");
 type Ctx = {
   current: Song | null;
   isPlaying: boolean;
-  currentTime: number;
   duration: number;
   volume: number;
   queue: Song[];
@@ -81,6 +81,14 @@ type Ctx = {
 };
 
 const PlayerCtx = createContext<Ctx | null>(null);
+
+// Playback position changes several times a second, so it lives in its own
+// context: only components that show it re-render on every tick.
+const PlaybackTimeCtx = createContext(0);
+
+export function usePlaybackTime() {
+  return useContext(PlaybackTimeCtx);
+}
 
 export function usePlayer() {
   const ctx = useContext(PlayerCtx);
@@ -481,40 +489,71 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     );
   }, [current, armStallWatchdog]);
 
+  const value = useMemo<Ctx>(
+    () => ({
+      current,
+      isPlaying,
+      duration,
+      volume,
+      queue,
+      loopMode,
+      shuffle,
+      loadError,
+      play,
+      retry,
+      toggle,
+      next,
+      prev,
+      seek,
+      setVol: setVolume,
+      cycleLoop,
+      toggleShuffle,
+      addToQueue,
+      playNext,
+      removeFromQueue,
+      clearQueue,
+      bandGains,
+      eqEnabled,
+      setBandGain,
+      toggleEQ,
+      resetEQ,
+      analyserRef,
+    }),
+    [
+      addToQueue,
+      bandGains,
+      clearQueue,
+      current,
+      cycleLoop,
+      duration,
+      eqEnabled,
+      isPlaying,
+      loadError,
+      loopMode,
+      next,
+      play,
+      playNext,
+      prev,
+      queue,
+      removeFromQueue,
+      resetEQ,
+      retry,
+      seek,
+      setBandGain,
+      setVolume,
+      shuffle,
+      toggle,
+      toggleEQ,
+      toggleShuffle,
+      volume,
+    ]
+  );
+
   return (
-    <PlayerCtx.Provider
-      value={{
-        current,
-        isPlaying,
-        currentTime,
-        duration,
-        volume,
-        queue,
-        loopMode,
-        shuffle,
-        loadError,
-        play,
-        retry,
-        toggle,
-        next,
-        prev,
-        seek,
-        setVol: setVolume,
-        cycleLoop,
-        toggleShuffle,
-        addToQueue,
-        playNext,
-        removeFromQueue,
-        clearQueue,
-        bandGains,
-        eqEnabled,
-        setBandGain,
-        toggleEQ,
-        resetEQ,
-        analyserRef,
-      }}
-    >
-      {children}
+    <PlayerCtx.Provider value={value}>
+      <PlaybackTimeCtx.Provider value={currentTime}>
+        {children}
+      </PlaybackTimeCtx.Provider>
       <audio
         ref={audioRef}
         onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}

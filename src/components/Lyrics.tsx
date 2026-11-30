@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { usePlayer } from "@/lib/player-context";
+import { usePlayer, usePlaybackTime } from "@/lib/player-context";
 
 type LrcLine = { time: number; text: string };
 type LyricsData = { synced: LrcLine[] | null; plain: string | null };
@@ -19,7 +19,8 @@ function findActiveIdx(lines: LrcLine[], time: number) {
 }
 
 export function Lyrics() {
-  const { current, currentTime } = usePlayer();
+  const { current } = usePlayer();
+  const currentTime = usePlaybackTime();
   const songId = current?.id ?? null;
   // Tagged with the song it belongs to, so a stale result is never shown
   // and "loading" is simply "we have no result for this song yet".

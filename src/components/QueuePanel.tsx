@@ -34,7 +34,7 @@ export function QueuePanel() {
       {upNext.length === 0 ? (
         <div className="text-xs text-fg-dim leading-5 py-1">empty</div>
       ) : (
-        <ul className="max-h-64 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable] [scrollbar-width:thin]">
+        <ul className="max-h-64 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable]">
           {upNext.map((s, i) => (
             <li
               key={s.id}

@@ -43,7 +43,7 @@ export function Shell({
         onAddTrack={() => setAddOpen(true)}
         sidebarStats={sidebarStats}
       />
-      <main className="overflow-y-auto border-x border-border">{children}</main>
+      <main className="overflow-y-auto border-x border-border [contain:strict]">{children}</main>
       <RightPlayer />
       <TopProgressStrip />
       {addOpen && <AddTrackModal onClose={() => setAddOpen(false)} />}

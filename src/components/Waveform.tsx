@@ -6,6 +6,7 @@ import { usePlayer } from "@/lib/player-context";
 const CHARS = "▁▂▃▄▅▆▇█";
 const N = 24;
 const REST = "▁".repeat(N);
+const FRAME_MS = 1000 / 30;
 
 export function Waveform() {
   const { isPlaying, current, analyserRef } = usePlayer();
@@ -28,7 +29,11 @@ export function Waveform() {
       if (ref.current) ref.current.textContent = REST;
       return stop;
     }
-    const loop = () => {
+    let lastFrame = 0;
+    const loop = (now: number) => {
+      rafRef.current = requestAnimationFrame(loop);
+      if (now - lastFrame < FRAME_MS) return;
+      lastFrame = now;
       const analyser = analyserRef.current;
       let s = "";
       if (analyser) {
@@ -58,8 +63,9 @@ export function Waveform() {
           s += CHARS[idx];
         }
       }
-      if (ref.current) ref.current.textContent = s;
-      rafRef.current = requestAnimationFrame(loop);
+      if (ref.current && ref.current.textContent !== s) {
+        ref.current.textContent = s;
+      }
     };
     rafRef.current = requestAnimationFrame(loop);
     return stop;
@@ -72,7 +78,9 @@ export function Waveform() {
       </div>
       <span
         ref={ref}
-        className={`font-mono text-[11px] leading-none block whitespace-nowrap tracking-[0.18em] transition-colors ${
+        // Fixed height + strict containment make this a relayout boundary, so
+        // per-frame text updates don't lay out the whole page.
+        className={`font-mono text-[11px] leading-none block h-[11px] [contain:strict] whitespace-nowrap tracking-[0.18em] transition-colors ${
           isPlaying && current ? "text-accent" : "text-fg-muted"
         }`}
       >
