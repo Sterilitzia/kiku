@@ -33,7 +33,11 @@ function ytDlp(args: string[], url: string): Promise<string> {
     });
     p.on("close", (code) => {
       if (code === 0) resolve(out);
-      else reject(new Error(err.trim() || `yt-dlp exited with code ${code}`));
+      else {
+        // YouTube changes often, and most yt-dlp failures are fixed by updating it.
+        const reason = err.trim() || `yt-dlp exited with code ${code}`;
+        reject(new Error(`${reason} (if this keeps happening, update yt-dlp)`));
+      }
     });
   });
 }
